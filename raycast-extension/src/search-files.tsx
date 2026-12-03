@@ -1,10 +1,9 @@
-import { Action, ActionPanel, Icon, List, getPreferenceValues, open, openExtensionPreferences, showToast, Toast } from "@raycast/api";
+import { Action, ActionPanel, Icon, List, open, showToast, Toast } from "@raycast/api";
 import { basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ScopeForm } from "./index-scope";
 import { ResultDetail, resultCloudIcon, resultFileType, resultLocation, resultTooltip } from "./result-presentation";
-import { isOnlineOnly, loadScope, resolveEngine, saveScope, SearchEngine, type Scope, type HitKind, type IndexStatus, type Result } from "./search-engine";
+import { isOnlineOnly, loadPreferences, loadScope, resolveEngine, saveScope, settingsLink, SearchEngine, type Scope, type HitKind, type IndexStatus, type Result } from "./search-engine";
 
 const number = new Intl.NumberFormat("en-US");
 const resultGroups: { kind: HitKind; title: string }[] = [
@@ -39,32 +38,26 @@ function statusCounts(status: IndexStatus) {
 }
 
 export default function SearchFiles({ fallbackText = "" }: { fallbackText?: string }) {
-  const { engine, searchFolder, embeddingModel } = getPreferenceValues<{
-    engine?: string;
-    searchFolder?: string;
-    embeddingModel?: string;
-  }>();
-  const executable = resolveEngine(engine);
+  const executable = resolveEngine();
   if (!executable) return (
-    <List>
-      <List.EmptyView icon={Icon.Warning} title="Search Engine Not Found"
-        description="Install Fast Search Itda in Applications, or choose an executable in Extension Settings."
-        actions={<ActionPanel><Action title="Open Extension Settings" onAction={openExtensionPreferences} /></ActionPanel>}
+    <List navigationTitle="Fast Search Itda">
+      <List.EmptyView icon={Icon.Download} title="Install the Fast Search Itda App"
+        description="This extension searches with the Fast Search Itda Mac app. Install it in Applications, choose your folders there, then come back."
+        actions={<ActionPanel><Action.OpenInBrowser title="Get Fast Search Itda" url={appDownload} /></ActionPanel>}
       />
     </List>
   );
-  return <SearchView executable={executable} searchFolder={searchFolder} embeddingModel={embeddingModel} fallbackText={fallbackText} />;
+  return <SearchView executable={executable} fallbackText={fallbackText} />;
 }
 
-function SearchView({ executable, searchFolder, embeddingModel, fallbackText }: {
-  executable: string; searchFolder?: string; embeddingModel?: string; fallbackText: string;
-}) {
-  const model = embeddingModel?.trim();
+const appDownload = "https://github.com/da-itda/itda-fast-search/releases";
+
+function SearchView({ executable, fallbackText }: { executable: string; fallbackText: string }) {
+  const [model, setModel] = useState<string>();
   const client = useMemo(() => new SearchEngine(executable), [executable]);
   const [scope, setScope] = useState<Scope>();
   const [scopeError, setScopeError] = useState<string>();
   const [loadingScope, setLoadingScope] = useState(true);
-  const [editing, setEditing] = useState(false);
   const [run, setRun] = useState(0);
   const [text, setText] = useState(fallbackText);
   const [semantic, setSemantic] = useState(false);
@@ -79,6 +72,7 @@ function SearchView({ executable, searchFolder, embeddingModel, fallbackText }: 
 
   useEffect(() => {
     let active = true;
+    loadPreferences().then((value) => { if (active) setModel(value.embeddingModel?.trim() || undefined); });
     loadScope().then(
       (value) => { if (active) setScope(value); },
       (error: Error) => { if (active) setScopeError(error.message); },
@@ -149,7 +143,6 @@ function SearchView({ executable, searchFolder, embeddingModel, fallbackText }: 
     setState(undefined);
     setScopeError(undefined);
     setScope(next);
-    setEditing(false);
   }
 
   function refreshIndex() {
@@ -166,19 +159,16 @@ function SearchView({ executable, searchFolder, embeddingModel, fallbackText }: 
     }
   }
 
-  if (loadingScope) return <List key="loading-scope" navigationTitle="Search Local Files" isLoading />;
-  if (editing || !scope) {
-    if (scopeError && !editing) {
-      return (
-        <List key="scope-error" navigationTitle="Search Local Files">
-          <List.EmptyView icon={Icon.Warning} title="Could not read search settings" description={scopeError}
-            actions={<ActionPanel><Action title="Choose Search Folders" onAction={() => setEditing(true)} /></ActionPanel>}
-          />
-        </List>
-      );
-    }
-    return <ScopeForm scope={scope} initialFolder={searchFolder} client={client} onSave={applyScope} />;
-  }
+  if (loadingScope) return <List key="loading-scope" navigationTitle="Fast Search Itda" isLoading />;
+  if (!scope) return (
+    <List key="no-scope" navigationTitle="Fast Search Itda">
+      <List.EmptyView icon={scopeError ? Icon.Warning : Icon.Folder}
+        title={scopeError ? "Could not read search settings" : "Choose Folders in Fast Search Itda"}
+        description={scopeError ?? "Search folders and indexing options are set in the Fast Search Itda app."}
+        actions={<ActionPanel><Action.Open title="Open Fast Search Itda Settings" icon={Icon.Gear} target={settingsLink} /></ActionPanel>}
+      />
+    </List>
+  );
 
   const current = query && state?.key === key ? state : undefined;
   const result = current?.result;
@@ -195,7 +185,8 @@ function SearchView({ executable, searchFolder, embeddingModel, fallbackText }: 
   const showIndexStatus = building || status?.phase === "paused" || Boolean(indexError);
   const title = current?.error ? "Could not search" : !query ? "Enter a search term" : waiting ? "Searching…"
     : building || problems > 0 || status?.cloud || indexError ? "No matches in the current index" : "No results";
-  const editAction = <Action title="Edit Search Scope" icon={Icon.Gear} onAction={() => setEditing(true)} />;
+  const editAction = <Action.Open title="Open Fast Search Itda Settings" icon={Icon.Gear} target={settingsLink}
+    shortcut={{ modifiers: ["cmd"], key: "," }} />;
   async function restoreFolder(path: string) {
     if (!scope) return;
     const restoredRoots = [...new Set([...(scope.options?.restoredRoots ?? []), path])];
@@ -204,8 +195,6 @@ function SearchView({ executable, searchFolder, embeddingModel, fallbackText }: 
   const statusAction = <Action.Push title="View Index Status" icon={Icon.List}
     target={<StatusView client={client} onRetry={retry} onRestore={restoreFolder} />} />;
   const refreshAction = <Action title="Refresh Index" icon={Icon.ArrowClockwise} onAction={refreshIndex} />;
-  const pauseAction = <Action title={scope.options?.pause ? "Resume Indexing" : "Pause Indexing"}
-    onAction={() => applyScope({ ...scope, options: { ...scope.options, pause: !scope.options?.pause } })} />;
   const nativeAction = <Action.Open title="Open Search in Mac App" icon={Icon.AppWindow}
     target={`fast-search-itda://search?q=${encodeURIComponent(query)}`} />;
   const modeAction = model && query && !waiting && (
@@ -216,7 +205,7 @@ function SearchView({ executable, searchFolder, embeddingModel, fallbackText }: 
 
   return (
     <List
-      navigationTitle="Search Local Files"
+      navigationTitle="Fast Search Itda"
       searchBarPlaceholder="Search apps, folders, and files"
       searchText={text}
       onSearchTextChange={(value) => { if (value.trim() !== query) setSemantic(false); setText(value); }}
@@ -257,7 +246,7 @@ function SearchView({ executable, searchFolder, embeddingModel, fallbackText }: 
                   <Action.CopyToClipboard title="Copy Path" content={hit.path} />
                   {nativeAction}
                   {modeAction}
-                  <ActionPanel.Section>{statusAction}{editAction}{refreshAction}{pauseAction}</ActionPanel.Section>
+                  <ActionPanel.Section>{statusAction}{editAction}{refreshAction}</ActionPanel.Section>
                 </ActionPanel>}
               />
             );
@@ -266,8 +255,7 @@ function SearchView({ executable, searchFolder, embeddingModel, fallbackText }: 
       )) : (
         <List.Section title="Search">
           <List.Item title={title} subtitle={current?.error} icon={current?.error ? Icon.Warning : Icon.MagnifyingGlass}
-            actions={<ActionPanel>{statusAction}{editAction}{refreshAction}{pauseAction}{nativeAction}{modeAction}
-              {current?.error && <Action title="Open Engine Settings" onAction={openExtensionPreferences} />}
+            actions={<ActionPanel>{statusAction}{editAction}{refreshAction}{nativeAction}{modeAction}
             </ActionPanel>}
           />
         </List.Section>
@@ -278,7 +266,7 @@ function SearchView({ executable, searchFolder, embeddingModel, fallbackText }: 
           subtitle={indexError || undefined}
           icon={indexError ? Icon.Warning : Icon.Document}
           accessories={status?.current ? [{ text: basename(status.current), tooltip: status.current }] : []}
-          actions={<ActionPanel>{statusAction}{editAction}{refreshAction}{pauseAction}
+          actions={<ActionPanel>{statusAction}{editAction}{refreshAction}
             {(problems > 0 || status?.cloud || indexError) &&
               <Action title="Retry Unavailable Files" icon={Icon.ArrowClockwise} onAction={retry} />}
           </ActionPanel>}

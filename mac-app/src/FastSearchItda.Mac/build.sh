@@ -25,7 +25,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$here/Info.plist" "$app/Contents"
 xcrun swiftc -O -swift-version 5 -target "$architecture-apple-macosx14.0" \
     "$here/Catalog.swift" "$here/CatalogMonitor.swift" "$here/SpotlightDocuments.swift" \
-    "$here/MenuBarPanel.swift" "$here/StatusPanel.swift" "$here/FastSearchItda.swift" \
+    "$here/MenuBarPanel.swift" "$here/Settings.swift" "$here/StatusPanel.swift" "$here/FastSearchItda.swift" \
     -o "$app/Contents/MacOS/FastSearchItda"
 
 "$dotnet" publish "$project/src/ComfySearch.Cli" -c Release -r "$runtime" --self-contained true \

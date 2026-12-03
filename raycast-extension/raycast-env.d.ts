@@ -7,14 +7,7 @@
 
 /* eslint-disable @typescript-eslint/ban-types */
 
-type ExtensionPreferences = {
-  /** Initial Search Folder - Choose a starting folder for the search index. */
-  "searchFolder"?: string,
-  /** Custom Search Engine - Leave blank to use the engine included in Fast Search Itda for Mac. */
-  "engine"?: string,
-  /** Ollama Embedding Model - Optionally enter a local model name for semantic search. */
-  "embeddingModel"?: string
-}
+type ExtensionPreferences = {}
 
 /** Preferences accessible in all the extension's commands */
 declare type Preferences = ExtensionPreferences

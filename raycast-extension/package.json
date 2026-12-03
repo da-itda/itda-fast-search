@@ -7,39 +7,26 @@
   "icon": "icon.png",
   "author": "comfy-search",
   "license": "MIT",
-  "categories": ["Productivity"],
-  "platforms": ["macOS"],
+  "categories": [
+    "Productivity"
+  ],
+  "platforms": [
+    "macOS"
+  ],
   "commands": [
     {
       "name": "search-files",
-      "title": "Search Local Files",
-      "description": "Find apps, folders, files, and Obsidian notes on your Mac.",
+      "title": "Fast Search Itda",
+      "description": "Search apps, folders, documents, and Obsidian notes indexed by the Fast Search Itda Mac app.",
       "mode": "view",
-      "keywords": ["fast search itda", "file", "folder", "document", "obsidian"]
-    }
-  ],
-  "preferences": [
-    {
-      "name": "searchFolder",
-      "title": "Initial Search Folder",
-      "description": "Choose a starting folder for the search index.",
-      "type": "directory",
-      "required": false
-    },
-    {
-      "name": "engine",
-      "title": "Custom Search Engine",
-      "description": "Leave blank to use the engine included in Fast Search Itda for Mac.",
-      "type": "file",
-      "required": false
-    },
-    {
-      "name": "embeddingModel",
-      "title": "Ollama Embedding Model",
-      "description": "Optionally enter a local model name for semantic search.",
-      "placeholder": "bge-m3",
-      "type": "textfield",
-      "required": false
+      "keywords": [
+        "search local files",
+        "file",
+        "folder",
+        "document",
+        "obsidian"
+      ],
+      "subtitle": "Search Files"
     }
   ],
   "scripts": {

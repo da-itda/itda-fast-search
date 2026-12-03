@@ -158,13 +158,16 @@ final class SearchAppDelegate: NSObject, NSApplicationDelegate {
     private func presentSettings() {
         statusPanel.dismiss()
         if settingsWindow == nil {
-            let created = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 420),
+            let created = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 560),
                                    styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             created.title = "Fast Search Itda Settings"
             created.isReleasedWhenClosed = false
-            created.contentView = NSHostingView(rootView: MenuBarSettings(model: model))
             created.center()
             settingsWindow = created
+        }
+        // Start from the saved settings each time, so unsaved edits and Raycast changes never linger.
+        if settingsWindow?.isVisible == false {
+            settingsWindow?.contentView = NSHostingView(rootView: MenuBarSettings(model: model))
         }
         NSApplication.shared.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
@@ -180,7 +183,7 @@ final class SearchAppDelegate: NSObject, NSApplicationDelegate {
             created.title = "Fast Search Itda"
             created.contentMinSize = NSSize(width: 560, height: 350)
             created.isReleasedWhenClosed = false
-            created.contentView = NSHostingView(rootView: SearchWindow(model: model))
+            created.contentView = NSHostingView(rootView: SearchWindow(model: model, openSettings: { [weak self] in self?.showSettings() }))
             created.center()
             window = created
         }
@@ -264,10 +267,10 @@ final class SearchModel: ObservableObject {
         }
     }
 
-    func save(_ folders: [String], expectedRoots: [String]? = nil,
+    func save(_ scope: ScopeSettings, expectedRoots: [String]? = nil,
               watching nextWatching: Bool, spotlightEnabled: Bool) -> Bool {
         do {
-            try Catalog.save(folders: folders, expectedRoots: expectedRoots)
+            try Catalog.save(scope, expectedRoots: expectedRoots)
             watching = nextWatching
             UserDefaults.standard.set(watching, forKey: "watchSearchFolders")
             if !watching { monitor.stop() }
@@ -410,8 +413,8 @@ final class SearchModel: ObservableObject {
 
 struct SearchWindow: View {
     @ObservedObject var model: SearchModel
+    let openSettings: () -> Void
     @FocusState private var focusSearch: Bool
-    @State private var showFolders = false
     @State private var showSpotlight = false
 
     private let sections = [("application", "Apps"), ("folder", "Folders"),
@@ -438,7 +441,7 @@ struct SearchWindow: View {
                     Label("Spotlight", systemImage: "magnifyingglass.circle")
                 }
                 .help("Choose what appears in Spotlight")
-                Button { showFolders = true } label: { Label("Search Folders", systemImage: "folder") }
+                Button(action: openSettings) { Label("Settings", systemImage: "gearshape") }
                     .controlSize(.large)
             }
             .padding(.horizontal, 20).padding(.vertical, 15)
@@ -491,7 +494,6 @@ struct SearchWindow: View {
             .padding(.horizontal, 18).padding(.vertical, 10)
         }
         .onAppear { focusSearch = true }
-        .sheet(isPresented: $showFolders) { MenuBarSettings(model: model) }
         .sheet(isPresented: $showSpotlight) {
             SpotlightSettings(spotlight: model.spotlight, searchFolders: model.roots)
         }
@@ -514,7 +516,7 @@ struct SearchWindow: View {
             if model.roots.isEmpty {
                 Text("Search local files and Obsidian vaults on this Mac.")
                     .foregroundStyle(.secondary)
-                Button("Choose Search Folders") { showFolders = true }
+                Button("Choose Search Folders", action: openSettings)
             } else if model.query.isEmpty {
                 Text("Try a name, a note alias, or a filter like ext:pdf last 7 days.")
                     .foregroundStyle(.secondary)

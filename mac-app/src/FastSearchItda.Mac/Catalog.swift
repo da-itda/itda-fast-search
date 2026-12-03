@@ -48,6 +48,27 @@ struct SpotlightPage: Decodable, Sendable {
     let documents: [SpotlightDocument]
 }
 
+struct FullContentRule: Equatable, Hashable {
+    var folder: String
+    var extensions: [String]
+}
+
+/// The index settings shared with the Raycast extension through scope.json.
+struct ScopeSettings: Equatable {
+    static let defaultExtensions = [".pdf", ".docx", ".md", ".markdown", ".txt"]
+
+    var roots: [String] = []
+    var extensions = defaultExtensions
+    var excludeRoots: [String] = []
+    var skipGenerated = true
+    var photoDates = false
+    var pause = false
+    var previewKiB = 64
+    var pdfPages = 5
+    var csvMiB = 10
+    var full: [FullContentRule] = []
+}
+
 enum Catalog {
     private static let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
     static let appSupport = support.appendingPathComponent("Fast Search Itda")
@@ -90,19 +111,71 @@ enum Catalog {
                             skipGenerated: options?["skipGenerated"] as? Bool ?? true)
     }
 
-    static func save(folders: [String], expectedRoots: [String]? = nil) throws {
+    static func scopeSettings() throws -> ScopeSettings {
+        let value = try settings()
+        let options = value["options"] as? [String: Any] ?? [:]
+        var scope = ScopeSettings()
+        scope.roots = (value["roots"] as? [String] ?? []).filter { $0.hasPrefix("/") }
+        scope.extensions = value["extensions"] as? [String] ?? ScopeSettings.defaultExtensions
+        scope.excludeRoots = (value["excludeRoots"] as? [String] ?? []).filter { $0.hasPrefix("/") }
+        scope.skipGenerated = options["skipGenerated"] as? Bool ?? true
+        scope.photoDates = options["photoDates"] as? Bool ?? false
+        scope.pause = options["pause"] as? Bool ?? false
+        if let bytes = options["previewBytes"] as? Int { scope.previewKiB = max(1, min(64, bytes / 1024)) }
+        if let pages = options["pdfPages"] as? Int { scope.pdfPages = max(1, min(5, pages)) }
+        if let bytes = options["csvMaxBytes"] as? Int { scope.csvMiB = max(1, bytes / 1_048_576) }
+        scope.full = (options["full"] as? [[String: Any]] ?? []).compactMap { rule in
+            guard let folder = rule["folder"] as? String, folder.hasPrefix("/") else { return nil }
+            return FullContentRule(folder: folder, extensions: rule["extensions"] as? [String] ?? [])
+        }
+        return scope
+    }
+
+    static func save(_ scope: ScopeSettings, expectedRoots: [String]? = nil) throws {
         if let expectedRoots, try watchedScope().roots != expectedRoots {
             throw CatalogError(message: "Search folders changed in Raycast. Reload the folder list before saving.")
         }
-        var value = try settings()
-        value["roots"] = folders
-        if value["extensions"] == nil {
-            value["extensions"] = [".pdf", ".docx", ".md", ".markdown", ".txt"]
-        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
+        try JSONSerialization.data(withJSONObject: try merged(scope), options: [.prettyPrinted, .sortedKeys])
             .write(to: config, options: .atomic)
+    }
+
+    /// Writes the editable settings over the saved file, keeping keys this app does not edit
+    /// (restored folders, retry requests, name exclusions).
+    private static func merged(_ scope: ScopeSettings) throws -> [String: Any] {
+        var value = try settings()
+        value["roots"] = scope.roots
+        value["extensions"] = scope.extensions
+        value["excludeRoots"] = scope.excludeRoots
+        var options = value["options"] as? [String: Any] ?? [:]
+        options["skipGenerated"] = scope.skipGenerated
+        options["photoDates"] = scope.photoDates
+        options["pause"] = scope.pause
+        options["previewBytes"] = scope.previewKiB * 1024
+        options["pdfPages"] = scope.pdfPages
+        options["csvMaxBytes"] = scope.csvMiB * 1_048_576
+        options["full"] = scope.full.filter { !$0.extensions.isEmpty }
+            .map { ["folder": $0.folder, "extensions": $0.extensions] as [String: Any] }
+        value["options"] = options
+        return value
+    }
+
+    static var preferences: URL { directory.appendingPathComponent("preferences.json") }
+
+    /// The Ollama model the Raycast extension uses for AI semantic search; empty turns it off.
+    static func embeddingModel() -> String {
+        guard let bytes = try? Data(contentsOf: preferences),
+              let value = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { return "" }
+        return value["embeddingModel"] as? String ?? ""
+    }
+
+    static func saveEmbeddingModel(_ name: String) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        try JSONSerialization.data(withJSONObject: ["embeddingModel": trimmed], options: [.prettyPrinted])
+            .write(to: preferences, options: .atomic)
     }
 
     private static func settings() throws -> [String: Any] {
@@ -125,11 +198,9 @@ enum Catalog {
         try await JSONDecoder().decode(IndexStatus.self, from: request("catalog-status"))
     }
 
-    static func estimate(folders: [String]) async throws -> Int {
+    static func estimate(_ scope: ScopeSettings) async throws -> Int {
         struct Estimate: Decodable { let files: Int }
-        var value = try settings()
-        value["roots"] = folders
-        if value["extensions"] == nil { value["extensions"] = [".pdf", ".docx", ".md", ".markdown", ".txt"] }
+        let value = try merged(scope)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let temporary = directory.appendingPathComponent(UUID().uuidString + ".json")

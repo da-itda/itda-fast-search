@@ -70,8 +70,8 @@ function paths() {
     log: join(directory, "index.log") };
 }
 
-export function resolveEngine(override?: string) {
-  const paths = override ? [override] : [join(homedir(), "Applications"), "/Applications"]
+export function resolveEngine() {
+  const paths = [join(homedir(), "Applications"), "/Applications"]
     .map((folder) => join(folder, "Fast Search Itda.app", "Contents", "MacOS", "comfy-search"));
   return paths.find((path) => {
     try { accessSync(path, constants.X_OK); return true; } catch { return false; }
@@ -90,10 +90,21 @@ export async function loadScope(configuration = paths().configuration): Promise<
   }
 }
 
+/** Settings the Mac app keeps for the extension, such as the AI semantic search model. */
+export async function loadPreferences(): Promise<{ embeddingModel?: string }> {
+  try {
+    return JSON.parse(await readFile(join(paths().directory, "preferences.json"), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+export const settingsLink = "fast-search-itda://settings";
+
 export async function saveScope(scope: Scope, expected?: Scope) {
   const { directory, configuration } = paths();
   if (JSON.stringify(await loadScope(configuration)) !== JSON.stringify(expected)) {
-    throw new Error("Search settings changed in the Mac app. Reopen Search Local Files before saving.");
+    throw new Error("Search settings changed in the Mac app. Reopen Fast Search Itda before saving.");
   }
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const temporary = join(directory, randomUUID() + ".json");

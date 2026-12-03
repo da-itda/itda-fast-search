@@ -5,7 +5,7 @@ Search apps, folders, documents, and Obsidian notes on your Mac. Fast Search Itd
 - Find apps and folders as well as files. Results are grouped by type.
 - Search file names, paths, dates, and indexed content. Try `ext:pdf last 7 days` or `in:"Client Files"`.
 - Add an Obsidian vault as a search folder to find Markdown content, frontmatter aliases, and related wiki-linked notes.
-- Open a result, show it in Finder, or press Space to use Quick Look on supported files. Optional semantic search uses a local Ollama model.
+- Open a result, show it in Finder, or press Space to use Quick Look on supported files. Optional AI semantic search uses a local Ollama model chosen in the app.
 
 ## Open from Spotlight
 
@@ -13,9 +13,11 @@ Install **Fast Search Itda.app** in Applications and open it once. Choose search
 
 ## Set Up the Raycast Extension
 
-Install **Fast Search Itda.app** in `/Applications` or `~/Applications`. The extension finds the bundled engine there. If your engine is elsewhere, set **Custom Search Engine** to its executable in Raycast Extension Settings.
+The extension is a search window for the **Fast Search Itda** Mac app. Install the app in `/Applications` or `~/Applications` and choose your folders in its Settings. The extension needs no settings of its own: it uses the app's engine, index, and search folders.
 
-For local development, run `npm ci` and `npm run dev` in this folder. In Raycast, run **Search Local Files**. Both interfaces use the same local index and search folders. Existing Comfy Search users keep their previous index and folders. The renamed command has a separate Raycast identity, so assign a Raycast hotkey or fallback to **Search Local Files** if you previously used one.
+In Raycast, run **Fast Search Itda**. To change folders, file types, exclusions, or other options, choose **Open Fast Search Itda Settings** (⌘,) in the Action Panel.
+
+For local development, run `npm ci` and `npm run dev` in this folder.
 
 ## Use Another Launcher
 
@@ -29,8 +31,8 @@ The link opens the search window. Choose a result to open it.
 
 ## Indexing
 
-The default scope searches names and metadata for files in the selected folders. Content previews are on for PDF, Word, Markdown, and plain text. In Raycast, **Edit Search Scope** lets you adjust formats, preview limits, and indexing of full content by folder. Online-only files are indexed by name without downloading them. Use **Refresh Index** to pick up file changes.
+The default scope searches names and metadata for files in the selected folders. Content previews are on for PDF, Word, Markdown, and plain text. Adjust file types, excluded folders, reading limits, and full content by folder in the app's Settings. Online-only files are indexed by name without downloading them. Use **Refresh Index** to pick up file changes.
 
 ## Build the Mac App
 
-From the project root, run `./src/FastSearchItda.Mac/build.sh` with Xcode command-line tools and .NET 10 installed. The script builds an app bundle under `dist/fast-search-itda-mac-<architecture>.noindex` and includes the matching local engine. The build can be used for local testing. Distribution to other Macs requires signing and notarization for outside-the-App-Store release.
+From the `mac-app` folder, run `./src/FastSearchItda.Mac/build.sh` with Xcode command-line tools and .NET 10 installed. The script builds an app bundle under `dist/fast-search-itda-mac-<architecture>.noindex` and includes the matching local engine. The build can be used for local testing. Distribution to other Macs requires signing and notarization for outside-the-App-Store release.
