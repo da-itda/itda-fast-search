@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en_US</string>
+    <key>CFBundleDisplayName</key><string>Fast Search Itda</string>
+    <key>CFBundleExecutable</key><string>FastSearchItda</string>
+    <key>CFBundleIconFile</key><string>FastSearchItda</string>
+    <key>CFBundleIdentifier</key><string>com.itda.fast-search-itda</string>
+    <key>CFBundleName</key><string>Fast Search Itda</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>4</string>
+    <key>LSUIElement</key><true/>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSHumanReadableCopyright</key><string>© 2026 Itda</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>Index the files in Documents when you choose that folder for search.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>Index the files in Downloads when you choose that folder for search.</string>
+    <key>NSDesktopFolderUsageDescription</key><string>Index the files on Desktop when you choose that folder for search.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>com.itda.fast-search-itda.search</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>CFBundleURLSchemes</key><array><string>fast-search-itda</string></array>
+        </dict>
+    </array>
+</dict>
+</plist>

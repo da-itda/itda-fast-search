@@ -1,0 +1,15 @@
+.DS_Store
+._*
+node_modules/
+dist/
+bin/
+obj/
+*.noindex/
+_archive/
+.work/
+.raycast/
+raycast-env.d.ts.bak
+AGENTS.md
+AGENT_RULES.md
+CLAUDE.md
+GEMINI.md

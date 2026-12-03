@@ -1,0 +1,9 @@
+
+> comfy-search@0.1.0 build
+> ray build -e dist
+
+info  - entry points ["src/search-files.tsx"]
+info  - compiled entry points
+info  - generated extension's TypeScript definitions
+info  - checked TypeScript
+ready  - built extension successfully

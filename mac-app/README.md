@@ -1,0 +1,42 @@
+# Fast Search Itda for macOS
+
+Find local apps, folders, documents, and Obsidian notes. Search by name, date, or indexed content in the folders you choose. For Obsidian vaults, search Markdown text and frontmatter aliases, and follow related wiki-linked notes.
+
+[Mac setup preview](../docs/fast-search-itda-menu-settings.jpg) · [Raycast preview](../docs/fast-search-itda-raycast.jpg) · [App icon](assets/icon.png)
+
+## Use It on Your Mac
+
+Open **Fast Search Itda** from Applications or Spotlight. In Settings, choose your search folders, leave **Automatically refresh when files change** and **Show these folders in Spotlight** on, then select **Save & Refresh**. Use the lightning icon in the menu bar to check your folders, view indexing status, or open Settings. Enable **Open at Login** in Settings if you want the app to start each time you sign in.
+
+The Mac app includes the local search engine. Install it in Applications or your user Applications folder to use the same engine and index from the optional Raycast extension. [Raycast setup and launcher links](../raycast-extension/README.md)
+
+## Find More in Spotlight
+
+Open Spotlight and enter a document title, an Obsidian note alias, or text from a document preview. Fast Search Itda adds indexed Markdown notes, PDFs, Word documents, and plain text files from your chosen folders.
+
+While Fast Search Itda is running, changes in watched folders refresh the local index and the affected Spotlight results. The app skips online-only content. macOS controls result layout and ranking. In **Spotlight Settings**, you can narrow the folders or select **Turn Off** to remove the entries Fast Search Itda added. Use **Refresh Now** in the menu bar for a manual update.
+
+## Build Locally
+
+Install Xcode command-line tools and the .NET 10 SDK, then run:
+
+```sh
+./src/FastSearchItda.Mac/build.sh
+```
+
+Copy the resulting **Fast Search Itda.app** from `dist/fast-search-itda-mac-<architecture>.noindex` to Applications and open it once. The local build is signed for local testing. To build the engine only, publish `src/ComfySearch.Cli` for `osx-arm64` or `osx-x64` with the .NET SDK.
+
+## Verify the Search Engine
+
+Run the catalog checks against the `comfy-search` executable in the built app's `Contents/MacOS` folder:
+
+```sh
+engine="$HOME/Applications/Fast Search Itda.app/Contents/MacOS/comfy-search"
+python3 tests/index-levels.py "$engine"
+python3 tests/catalog-result-kinds.py "$engine"
+python3 tests/catalog-smoke.py "$engine"
+python3 tests/catalog-spotlight.py "$engine"
+python3 tests/catalog-adoption.py "$engine"
+./tests/catalog-monitor-mac.sh
+./tests/spotlight-mac.sh
+```
