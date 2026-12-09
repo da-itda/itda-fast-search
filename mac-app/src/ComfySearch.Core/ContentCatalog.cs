@@ -42,7 +42,7 @@ public sealed record SpotlightDocument(string Path, string Name, string Title, s
     long ModifiedUnixSeconds);
 public sealed record SpotlightPage(string Generation, long? Next, SpotlightDocument[] Documents);
 
-public sealed class ContentCatalog(string path)
+public sealed partial class ContentCatalog(string path)
 {
     private const int BatchSize = 128;
     private const int Pending = 0, Indexed = 1, Failed = 2, Cloud = 3, Empty = 4, MetadataOnly = 5, Limited = 6;
@@ -741,7 +741,8 @@ public sealed class ContentCatalog(string path)
         }
 
         var result = FileSearch.FindCatalog(ReadFiles(), question, view, limit, ct,
-            NoteIndex.FromCatalog(metadata, scope.Roots, ct), BodyContains, path => ReadFiles(path).FirstOrDefault());
+            NoteIndex.FromCatalog(metadata, scope.Roots, ct), BodyContains, path => ReadFiles(path).FirstOrDefault(),
+            scope.Roots);
         transaction.Commit();
         return new MeaningResult(result, 0);
 
@@ -807,9 +808,13 @@ public sealed class ContentCatalog(string path)
         if (!File.Exists(_path) || !Path.IsPathFullyQualified(file))
             return;
         using var db = Open(writer: true)!;
+        using var tx = db.BeginTransaction();
         Execute(db, """
-            INSERT INTO opens VALUES($path,1) ON CONFLICT(path) DO UPDATE SET count = MIN(count + 1, 1000000)
-            """, null, ("$path", file));
+            INSERT INTO opens VALUES($path,1) ON CONFLICT(path) DO UPDATE SET count = MIN(count + 1, 1000000);
+            INSERT INTO open_events VALUES($path, $at);
+            DELETE FROM open_events WHERE rowid <= (SELECT max(rowid) FROM open_events) - 20000;
+            """, tx, ("$path", file), ("$at", DateTime.UtcNow.Ticks));
+        tx.Commit();
     }
 
     public string? IndexedExcerpt(string file)
@@ -987,6 +992,8 @@ public sealed class ContentCatalog(string path)
                     CREATE INDEX IF NOT EXISTS files_extension ON files(extension);
                     CREATE INDEX IF NOT EXISTS files_modified ON files(modified);
                     CREATE TABLE IF NOT EXISTS opens(path TEXT PRIMARY KEY, count INTEGER NOT NULL);
+                    CREATE TABLE IF NOT EXISTS open_events(path TEXT NOT NULL, at INTEGER NOT NULL);
+                    CREATE INDEX IF NOT EXISTS open_events_at ON open_events(at);
                     CREATE TABLE IF NOT EXISTS chunks(
                         id INTEGER PRIMARY KEY, file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
                         position INTEGER NOT NULL, text TEXT NOT NULL, searchable TEXT NOT NULL, folded TEXT NOT NULL

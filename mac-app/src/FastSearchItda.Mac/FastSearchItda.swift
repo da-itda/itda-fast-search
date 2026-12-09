@@ -177,7 +177,7 @@ final class SearchAppDelegate: NSObject, NSApplicationDelegate {
         statusPanel.dismiss()
         if window == nil {
             let created = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 720, height: 450),
+                contentRect: NSRect(x: 0, y: 0, width: 960, height: 500),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered, defer: false)
             created.title = "Fast Search Itda"
@@ -225,7 +225,10 @@ final class SearchAppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class SearchModel: ObservableObject {
     @Published var query = "" { didSet { if query != oldValue { search(clear: true) } } }
-    @Published var selected: String?
+    @Published var selected: String? { didSet { if selected != oldValue { loadRelated() } } }
+    @Published private(set) var related: [RelatedItem] = []
+    @Published private(set) var relatedLoading = false
+    private var relatedTask: Task<Void, Never>?
     @Published private(set) var hits: [Hit] = []
     @Published private(set) var total = 0
     @Published private(set) var roots: [String] = []
@@ -398,6 +401,37 @@ final class SearchModel: ObservableObject {
         }
     }
 
+    var selectedHit: Hit? { hits.first { $0.id == selected } }
+
+    private func loadRelated() {
+        relatedTask?.cancel()
+        guard let hit = selectedHit, hit.kind == "document" || hit.kind == "other" else {
+            related = []
+            relatedLoading = false
+            return
+        }
+        relatedLoading = true
+        relatedTask = Task {
+            do {
+                try await Task.sleep(for: .milliseconds(150))
+                let items = try await Catalog.related(hit.path)
+                guard !Task.isCancelled else { return }
+                related = items
+            } catch is CancellationError { return } catch {
+                related = []
+            }
+            relatedLoading = false
+        }
+    }
+
+    func open(_ item: RelatedItem) {
+        if NSWorkspace.shared.open(item.url) {
+            Task { try? await Catalog.recordOpen(item.path) }
+        } else {
+            error = "macOS could not open “\(item.name)”."
+        }
+    }
+
     func openSelection() {
         if let hit = hits.first(where: { $0.id == selected }) { open(hit) }
     }
@@ -416,6 +450,7 @@ struct SearchWindow: View {
     let openSettings: () -> Void
     @FocusState private var focusSearch: Bool
     @State private var showSpotlight = false
+    @AppStorage("showRelatedFiles") private var showRelated = true
 
     private let sections = [("application", "Apps"), ("folder", "Folders"),
                             ("document", "Documents"), ("other", "Other")]
@@ -437,6 +472,9 @@ struct SearchWindow: View {
                     .accessibilityLabel("Clear Search")
                 }
                 Divider().frame(height: 23).padding(.horizontal, 3)
+                Toggle(isOn: $showRelated) { Label("Related", systemImage: "link") }
+                    .toggleStyle(.button)
+                    .help("Show files related to the selected result")
                 Button { showSpotlight = true } label: {
                     Label("Spotlight", systemImage: "magnifyingglass.circle")
                 }
@@ -447,6 +485,7 @@ struct SearchWindow: View {
             .padding(.horizontal, 20).padding(.vertical, 15)
             Divider()
             if !model.hits.isEmpty {
+                HStack(spacing: 0) {
                 List(selection: $model.selected) {
                     ForEach(sections, id: \.0) { kind, title in
                         let matches = model.hits.filter { $0.kind == kind }
@@ -461,6 +500,11 @@ struct SearchWindow: View {
                                             Button("Show in Finder") {
                                                 NSWorkspace.shared.activateFileViewerSelecting([hit.url])
                                             }
+                                            Button("Show Related Files") {
+                                                showRelated = true
+                                                model.selected = hit.id
+                                            }
+                                            .disabled(hit.kind == "application" || hit.kind == "folder")
                                             Button("Copy Path") {
                                                 NSPasteboard.general.clearContents()
                                                 NSPasteboard.general.setString(hit.path, forType: .string)
@@ -475,6 +519,11 @@ struct SearchWindow: View {
                 .onKeyPress(.return) {
                     model.openSelection()
                     return .handled
+                }
+                if showRelated, let hit = model.selectedHit, hit.kind == "document" || hit.kind == "other" {
+                    Divider()
+                    RelatedPane(model: model, hit: hit).frame(width: 280)
+                }
                 }
             } else {
                 emptyState.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -539,6 +588,58 @@ struct SearchWindow: View {
         }
     }
 
+}
+
+struct RelatedPane: View {
+    @ObservedObject var model: SearchModel
+    let hit: Hit
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Related Files").font(.headline)
+                Text(hit.displayName).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            Divider()
+            if model.related.isEmpty {
+                VStack(spacing: 8) {
+                    if model.relatedLoading { ProgressView().controlSize(.small) }
+                    else {
+                        Image(systemName: "link").font(.title2).foregroundStyle(.tertiary)
+                        Text("No related files").foregroundStyle(.secondary)
+                        Text("Other versions, files from the same folder and day, files opened together, and note links appear here.")
+                            .font(.caption).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                    }
+                }
+                .padding(18).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(model.related) { item in
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: item.path)).resizable()
+                            .frame(width: 20, height: 20)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.name).lineLimit(1).truncationMode(.middle)
+                            Text(item.because).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                    .help((item.folder as NSString).abbreviatingWithTildeInPath)
+                    .onTapGesture(count: 2) { model.open(item) }
+                    .contextMenu {
+                        Button("Open") { model.open(item) }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                        Button("Copy Path") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(item.path, forType: .string)
+                        }
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+    }
 }
 
 struct ResultRow: View {

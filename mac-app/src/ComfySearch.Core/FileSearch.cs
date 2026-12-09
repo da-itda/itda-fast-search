@@ -138,13 +138,14 @@ public static class FileSearch
 
     internal static SearchResult FindCatalog(IEnumerable<IndexedFile> files, SearchQuestion question, SearchView view,
         int? limit, CancellationToken ct, NoteIndex notes, Func<string, string, bool> bodyContains,
-        Func<string, IndexedFile?> find) =>
-        FindCore(FileSnapshot.Empty, question, view, limit, ct, notes, true, bodyContains, files, find);
+        Func<string, IndexedFile?> find, IReadOnlyList<string>? roots = null) =>
+        FindCore(FileSnapshot.Empty, question, view, limit, ct, notes, true, bodyContains, files, find,
+            roots == null ? null : new FolderContext(roots));
 
     private static SearchResult FindCore(FileSnapshot snapshot, SearchQuestion question, SearchView view,
         int? limit, CancellationToken cancellationToken, NoteIndex? notes, bool extended,
         Func<string, string, bool>? bodyContains = null, IEnumerable<IndexedFile>? stream = null,
-        Func<string, IndexedFile?>? find = null)
+        Func<string, IndexedFile?>? find = null, FolderContext? folders = null)
     {
         // Evaluate narrow, literal constraints before broader synonym groups.
         var terms = question.Terms.OrderBy(group => group.Length).ThenByDescending(group => group[0].Length)
@@ -169,7 +170,7 @@ public static class FileSearch
             if (!InScope(file, question, scopes))
                 continue;
             var note = terms.Length > 0 && extended ? notes?.Find(file) : null;
-            if (!TryMatch(file, note, terms, extended, bodyContains, out int score, out MatchSource source))
+            if (!TryMatch(file, note, terms, extended, bodyContains, folders, out int score, out MatchSource source))
                 continue;
             // Programs and folders are found by their own names; a match on a parent folder lists every
             // program below it, such as build output under Documents, ahead of the documents people want.
@@ -271,7 +272,7 @@ public static class FileSearch
     }
 
     private static bool TryMatch(IndexedFile file, NoteDocument? note, Term[][] groups, bool extended,
-        Func<string, string, bool>? bodyContains,
+        Func<string, string, bool>? bodyContains, FolderContext? folders,
         out int score, out MatchSource source)
     {
         score = 0;
@@ -305,10 +306,9 @@ public static class FileSearch
                     value = 80;
                     current = MatchSource.Alias;
                 }
-                else if (Contains(file.FolderKey, term.Text) ||
-                    bodyContains != null && SearchText.Matches(file.FolderKey, term.Text, term.Compact, term.Initials))
+                else if (FolderMatch(file, term, bodyContains, folders) is > 0 and var folderValue)
                 {
-                    value = bodyContains != null ? Quality(file.FolderKey, term) : 62;
+                    value = folderValue;
                     current = MatchSource.Folder;
                 }
                 else if (bodyContains?.Invoke(file.Path, term.Text) ?? (note != null && Contains(note.Text, term.Text)))
@@ -353,6 +353,17 @@ public static class FileSearch
             source |= bestSource;
         }
         return true;
+    }
+
+    private static int FolderMatch(IndexedFile file, Term term, Func<string, string, bool>? bodyContains,
+        FolderContext? folders)
+    {
+        if (folders != null)
+            return folders.Value(file, term.Text, term.Compact, term.Initials);
+        if (Contains(file.FolderKey, term.Text) ||
+            bodyContains != null && SearchText.Matches(file.FolderKey, term.Text, term.Compact, term.Initials))
+            return bodyContains != null ? Quality(file.FolderKey, term) : 62;
+        return 0;
     }
 
     private static int Quality(string value, Term term)
@@ -446,5 +457,67 @@ public static class FileSearch
             FileField.Created => x.Entry.CreatedUtc.CompareTo(y.Entry.CreatedUtc),
             _ => x.Entry.ModifiedUtc.CompareTo(y.Entry.ModifiedUtc)
         };
+    }
+
+    /// <summary>
+    /// Treats the folders above a file as its topics. The folder a file sits in counts most, each
+    /// level up a little less, generic names like Downloads or New Folder little, and the path above the
+    /// search folders (such as /Users/name) not at all.
+    /// </summary>
+    internal sealed class FolderContext(IReadOnlyList<string> roots)
+    {
+        private static readonly HashSet<string> Generic = new(StringComparer.Ordinal)
+        {
+            "documents", "downloads", "desktop", "문서", "다운로드", "데스크탑", "바탕화면", "new folder",
+            "새 폴더", "untitled folder", "무제 폴더", "자료", "기타", "temp", "tmp", "misc", "files", "파일",
+            "data", "backup", "백업", "old", "archive", "users", "library", "icloud drive", "mobile documents"
+        };
+
+        private readonly Dictionary<string, string[]> _segments = new(StringComparer.Ordinal);
+
+        /// <summary>Folder names from the file's own folder up to its search folder, nearest first.</summary>
+        public string[] Segments(IndexedFile file)
+        {
+            if (_segments.TryGetValue(file.Folder, out var cached))
+                return cached;
+            string? root = null;
+            foreach (string candidate in roots)
+                if ((root == null || candidate.Length < root.Length) && SearchFolders.Contains(candidate, file.Path))
+                    root = candidate;
+            string[] segments = [];
+            if (root != null)
+            {
+                string start = System.IO.Path.GetDirectoryName(System.IO.Path.TrimEndingDirectorySeparator(root)) ?? "";
+                string relative = file.Folder.Length > start.Length ? file.Folder[start.Length..] : "";
+                segments = relative.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)
+                    .Select(SearchText.Key).Reverse().ToArray();
+            }
+            _segments[file.Folder] = segments;
+            return segments;
+        }
+
+        public int Value(IndexedFile file, string term, string compact, bool initials)
+        {
+            string[] segments = Segments(file);
+            for (int depth = 0; depth < segments.Length; depth++)
+            {
+                string segment = segments[depth];
+                string segmentCompact = SearchText.Compact(segment);
+                int value = segment == term || segmentCompact == compact ? 118
+                    : segment.StartsWith(term, StringComparison.Ordinal) ? 112
+                    : segment.Contains(term, StringComparison.Ordinal) ||
+                      compact.Length > 0 && segmentCompact.Contains(compact, StringComparison.Ordinal) ? 106
+                    : initials && SearchText.Initials(segmentCompact)?.Contains(term, StringComparison.Ordinal) == true ? 100
+                    : 0;
+                if (value == 0)
+                    continue;
+                value -= Math.Min(depth, 6) * 6;
+                if (Generic.Contains(segment))
+                    value -= 25;
+                return Math.Max(value, 60);
+            }
+            // A term that spans folders, such as "client/2026".
+            return term.Contains('/') && file.FolderKey.Contains(term, StringComparison.Ordinal) ? 80 : 0;
+        }
     }
 }

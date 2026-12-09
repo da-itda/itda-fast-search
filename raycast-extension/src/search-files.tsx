@@ -2,6 +2,7 @@ import { Action, ActionPanel, Icon, List, open, showToast, Toast } from "@raycas
 import { basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { RelatedView } from "./related-files";
 import { ResultDetail, resultCloudIcon, resultFileType, resultLocation, resultTooltip } from "./result-presentation";
 import { isOnlineOnly, loadPreferences, loadScope, resolveEngine, saveScope, settingsLink, SearchEngine, type Scope, type HitKind, type IndexStatus, type Result } from "./search-engine";
 
@@ -241,6 +242,9 @@ function SearchView({ executable, fallbackText }: { executable: string; fallback
                   }} />
                   <Action title={showFileInfo ? "Hide Details" : "Show Details"} icon={Icon.Info}
                     shortcut={{ modifiers: ["cmd"], key: "i" }} onAction={() => setShowFileInfo((value) => !value)} />
+                  {hit.kind !== "application" && hit.kind !== "folder" &&
+                    <Action.Push title="Show Related Files" icon={Icon.Link} shortcut={{ modifiers: ["cmd"], key: "r" }}
+                      target={<RelatedView client={client} path={hit.path} name={name} roots={scope.roots} />} />}
                   <Action.ShowInFinder title="Show in Finder" path={hit.path} />
                   {preview && <Action.ToggleQuickLook title="Quick Look" />}
                   <Action.CopyToClipboard title="Copy Path" content={hit.path} />

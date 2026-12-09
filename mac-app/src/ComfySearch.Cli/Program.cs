@@ -14,6 +14,7 @@ const string usage = """
     comfy-search catalog-search <database> <scope.json> <query> [model]
     comfy-search catalog-estimate <database> <scope.json>
     comfy-search catalog-open <database> <file>
+    comfy-search catalog-related <database> <scope.json> <file>
     comfy-search catalog-spotlight <database> <scope.json> <folders-json> <after-id> [generation]
     comfy-search catalog-spotlight-contains <database> <scope.json> <folders-json> <file>
     """;
@@ -71,6 +72,10 @@ try
                 var catalogResult = SearchSession.ToResponse(1, answer.Result,
                     selectedModel == null ? null : answer.DocumentsCompared);
                 Console.WriteLine(JsonSerializer.Serialize(CatalogLanguage.Translate(catalogResult), json));
+                return 0;
+            case "catalog-related" when args.Length == 4:
+                var related = catalog.Related(ContentCatalog.ReadScope(configuration), AbsolutePath(args[3]), ct);
+                Console.WriteLine(JsonSerializer.Serialize(related, json));
                 return 0;
             case "catalog-spotlight" when args.Length is 5 or 6 && long.TryParse(args[4], out long after) && after >= 0:
                 var documents = catalog.ExportSpotlight(ContentCatalog.ReadScope(configuration),

@@ -18,6 +18,34 @@ struct Hit: Decodable, Identifiable, Sendable {
     }
 }
 
+struct RelatedItem: Decodable, Identifiable, Sendable {
+    let path: String
+    let name: String
+    let folder: String
+    let kind: String
+    let reasons: [String]
+    let openedTogether: Int
+
+    var id: String { path }
+    var url: URL { URL(fileURLWithPath: path) }
+
+    /// Why this file is connected, in the words shown next to it.
+    var because: String {
+        reasons.map { reason in
+            switch reason {
+            case "sameName": return "Same name"
+            case "linksTo": return "Linked in this note"
+            case "linkedFrom": return "Links here"
+            case "version": return "Other version"
+            case "openedTogether": return openedTogether > 1 ? "Opened together ×\(openedTogether)" : "Opened together"
+            case "sameDay": return "Same folder, same day"
+            case "createdTogether": return "Created together"
+            default: return reason
+            }
+        }.joined(separator: " · ")
+    }
+}
+
 struct SearchResponse: Decodable, Sendable {
     let total: Int
     let hits: [Hit]
@@ -212,6 +240,10 @@ enum Catalog {
 
     static func search(_ query: String) async throws -> SearchResponse {
         try await JSONDecoder().decode(SearchResponse.self, from: request("catalog-search", query))
+    }
+
+    static func related(_ path: String) async throws -> [RelatedItem] {
+        try await JSONDecoder().decode([RelatedItem].self, from: request("catalog-related", path))
     }
 
     static func spotlightPage(folders: [String], after: Int64, generation: String?) async throws -> SpotlightPage? {

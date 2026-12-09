@@ -80,3 +80,11 @@ Windows판의 기존 소스와 빌드 환경은 확인했다. Mac 결과를 Wind
 - [x] Raycast 확장은 검색 창 역할만 한다. 명령 이름을 앱과 같은 **Fast Search Itda**로 바꿨고, Raycast 확장 설정 칸(시작 폴더·엔진 파일·AI 모델)을 없앴다. 설정 동작(⌘,)은 앱 설정 창을 연다. 앱이 없으면 설치 안내를 보여 준다.
 - [x] AI 의미 검색 모델은 앱 설정에서 정하고 `preferences.json`으로 Raycast와 공유한다.
 - [ ] 실제 사용 확인: 앱 설정 창 세 탭의 모양과 저장, Raycast에서 ⌘,로 설정 열기
+
+# 일반 파일의 연결점 찾기 (2026-12-09)
+
+- [x] 1단계 폴더 맥락: 상위 폴더 이름을 파일의 주제로 본다. 가까운 폴더일수록 점수가 높고(한 단계마다 낮아짐), Downloads·새 폴더 같은 흔한 이름은 약하게, 검색 폴더보다 위의 경로(/Users/이름)는 맞추지 않는다. 실제 색인에서 "jo" 검색이 5,924개에서 94개로 줄었고, "연극 대본"이 `…_연극/` 폴더의 대본을 찾는다.
+- [x] 2단계 관련 파일(`catalog-related`): 같은 이름 다른 형식, 다른 버전(v2·최종·(1)·날짜), 같은 폴더 같은 날, 함께 연 파일(연 시각 기록 `open_events`), 같은 때 만든 파일(20개 넘게 한꺼번에 생긴 경우 제외), 노트 위키 링크(링크함·링크됨). 파일은 읽지 않고 색인만 쓴다. 실제 색인에서 약 0.1초.
+- [x] Mac 검색 창 오른쪽 "Related Files" 칸(툴바 Related로 켜고 끔), Raycast "Show Related Files"(⌘R). 각 항목에 연결 이유를 표시한다.
+- [x] 테스트 `tests/catalog-related.py` 추가, 기존 엔진 테스트 모두 통과
+- [ ] Windows(comfy-search)에는 아직 반영하지 않았다. 공용 엔진 파일 `FileSearch.cs`, `ContentCatalog.cs`, `ContentCatalog.Related.cs`, `Program.cs`를 옮기면 된다.

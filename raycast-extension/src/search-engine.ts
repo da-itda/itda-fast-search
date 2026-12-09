@@ -40,6 +40,11 @@ export type Issue = {
 };
 export type Estimate = { files: number; excluded: Issue[]; issues: Issue[] };
 
+export type RelatedFile = {
+  path: string; name: string; folder: string; kind: HitKind; modifiedUtc: string;
+  reasons: string[]; openedTogether: number;
+};
+
 export type IndexStatus = {
   phase: "waiting" | "discovering" | "indexing" | "ready" | "error" | "paused";
   total: number;
@@ -152,6 +157,10 @@ export class SearchEngine {
 
   search(query: string, model?: string, signal?: AbortSignal) {
     return this.request<Result>("catalog-search", model ? [query, model] : [query], signal);
+  }
+
+  related(path: string, signal?: AbortSignal) {
+    return this.request<RelatedFile[]>("catalog-related", [path], signal);
   }
 
   async estimate(scope: Scope, signal?: AbortSignal) {
