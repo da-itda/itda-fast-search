@@ -59,6 +59,39 @@ public sealed record DocumentPreview(PreviewStatus Status, string Excerpt, Previ
         }
     }
 
+    // The start of the document as written (original case, no front matter), for a larger preview window.
+    // Cloud-only files report Unavailable instead of being opened, so a preview never starts a download.
+    public static DocumentPreview ReadStart(IndexedFile file, int length, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!BodyFileFormats.All.Includes(file.Extension))
+            return new DocumentPreview(PreviewStatus.Unsupported, "", [], []);
+        if (!FileAvailability.CanReadContent(file.Path))
+            return new DocumentPreview(PreviewStatus.Unavailable, "", [], []);
+        try
+        {
+            string text = SearchText.Display(ReadText(file, ct));
+            ct.ThrowIfCancellationRequested();
+            if (file.Extension is ".md" or ".markdown")
+                text = SkipFrontMatter(text);
+            text = text.Trim();
+            if (text.Length == 0)
+                return new DocumentPreview(PreviewStatus.Empty, "", [], []);
+            if (text.Length > length)
+            {
+                int end = Math.Max(1, length);
+                if (char.IsLowSurrogate(text[end]))
+                    end--;
+                text = text[..end].TrimEnd() + " …";
+            }
+            return new DocumentPreview(PreviewStatus.Text, text, [], []);
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or XmlException)
+        {
+            return new DocumentPreview(PreviewStatus.Unavailable, "", [], []);
+        }
+    }
+
     internal static string Summarize(string text, bool markdown)
     {
         text = (markdown ? SkipFrontMatter(text) : text).Trim();

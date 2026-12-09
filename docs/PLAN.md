@@ -87,4 +87,4 @@ Windows판의 기존 소스와 빌드 환경은 확인했다. Mac 결과를 Wind
 - [x] 2단계 관련 파일(`catalog-related`): 같은 이름 다른 형식, 다른 버전(v2·최종·(1)·날짜), 같은 폴더 같은 날, 함께 연 파일(연 시각 기록 `open_events`), 같은 때 만든 파일(20개 넘게 한꺼번에 생긴 경우 제외), 노트 위키 링크(링크함·링크됨). 파일은 읽지 않고 색인만 쓴다. 실제 색인에서 약 0.1초.
 - [x] Mac 검색 창 오른쪽 "Related Files" 칸(툴바 Related로 켜고 끔), Raycast "Show Related Files"(⌘R). 각 항목에 연결 이유를 표시한다.
 - [x] 테스트 `tests/catalog-related.py` 추가, 기존 엔진 테스트 모두 통과
-- [ ] Windows(comfy-search)에는 아직 반영하지 않았다. 공용 엔진 파일 `FileSearch.cs`, `ContentCatalog.cs`, `ContentCatalog.Related.cs`, `Program.cs`를 옮기면 된다.
+- [x] Windows(comfy-search) 반영(2026-12-09, Windows 커밋 b28b35f): 엔진 4개 파일과 상세 검색 파일 정보의 "관련 파일" 칸. Windows 엔진 테스트 4개, 기능 검사, 데스크톱 검사 통과, 실제 화면 확인. Windows에서 추가된 `DocumentPreview.ReadStart`는 Mac에도 가져와 두 엔진 소스 23개 파일이 같다. 설치 파일과 버전 올리기는 Windows 배포 흐름(`build-installer.ps1`)에 맡겼다.

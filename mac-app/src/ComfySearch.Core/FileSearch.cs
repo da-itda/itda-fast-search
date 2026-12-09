@@ -468,7 +468,7 @@ public static class FileSearch
     {
         private static readonly HashSet<string> Generic = new(StringComparer.Ordinal)
         {
-            "documents", "downloads", "desktop", "문서", "다운로드", "데스크탑", "바탕화면", "new folder",
+            "documents", "downloads", "desktop", "문서", "다운로드", "데스크탑", "바탕화면", "바탕 화면", "onedrive", "new folder",
             "새 폴더", "untitled folder", "무제 폴더", "자료", "기타", "temp", "tmp", "misc", "files", "파일",
             "data", "backup", "백업", "old", "archive", "users", "library", "icloud drive", "mobile documents"
         };
