@@ -243,6 +243,23 @@ public static class FileSearch
         }
     }
 
+    /// <summary>
+    /// Adds files found only by meaning after the keyword results. In the default order they come last in
+    /// their kind, so a word match is never pushed down by a similar-meaning file.
+    /// </summary>
+    internal static SearchResult AddMeaning(SearchResult keywords, IReadOnlyList<SearchHit> meaning,
+        SearchQuestion question, SearchView view)
+    {
+        if (meaning.Count == 0)
+            return keywords;
+        var hits = new SearchHit[keywords.Hits.Length + meaning.Count];
+        keywords.Hits.CopyTo(hits, 0);
+        for (int i = 0; i < meaning.Count; i++)
+            hits[keywords.Hits.Length + i] = meaning[i];
+        Array.Sort(hits, new SearchOrder(view, question.UseCreated, catalog: true));
+        return new SearchResult(hits, keywords.Total + meaning.Count);
+    }
+
     public static SearchResult Reorder(SearchResult result, SearchQuestion question, SearchView view)
     {
         var hits = (SearchHit[])result.Hits.Clone();
@@ -432,7 +449,7 @@ public static class FileSearch
             if ((source & (MatchSource.Title | MatchSource.Alias)) != 0) return 1;
             if ((source & MatchSource.Folder) != 0) return 2;
             if ((source & MatchSource.Body) != 0) return 3;
-            return 4;
+            return source == MatchSource.Semantic ? 5 : 4;
         }
 
         private static int CompareGroup(FileField field, IndexedFile x, IndexedFile y) => field switch

@@ -8,7 +8,8 @@ using ComfySearch.Core;
 const string usage = """
     comfy-search search --root <folder> [--root <folder> ...] [--cache <folder>] [--model <name>] [--open-first] -- <query>
     comfy-search serve  --root <folder> [--root <folder> ...] [--cache <folder>]
-    comfy-search catalog-index <database> <scope.json> [--report]
+    comfy-search catalog-index <database> <scope.json> [--report] [--model <name>]
+    comfy-search catalog-embed <database> <scope.json> <model>
     comfy-search catalog-adopt <database> <legacy-database>
     comfy-search catalog-status <database> <scope.json> [--details]
     comfy-search catalog-search <database> <scope.json> <query> [model]
@@ -58,9 +59,17 @@ try
             case "catalog-adopt" when args.Length == 3:
                 Console.WriteLine(JsonSerializer.Serialize(catalog.AdoptLegacyCatalog(configuration), json));
                 return 0;
-            case "catalog-index" when args.Length == 3 || args is [_, _, _, "--report"]:
+            case "catalog-index" when args.Length == 3 || args is [_, _, _, "--report"] or [_, _, _, "--model", _] or
+                [_, _, _, "--report", "--model", _]:
                 bool scanned = catalog.Run(configuration, ct);
-                if (args.Length == 4) Console.WriteLine(JsonSerializer.Serialize(scanned, json));
+                if (args.Contains("--report")) Console.WriteLine(JsonSerializer.Serialize(scanned, json));
+                // Meaning vectors follow the content, after the index lock is released.
+                if (scanned && args[^2] == "--model")
+                    await catalog.EmbedAsync(ContentCatalog.ReadScope(configuration), args[^1], ct);
+                return 0;
+            case "catalog-embed" when args.Length == 4:
+                bool embedded = await catalog.EmbedAsync(ContentCatalog.ReadScope(configuration), args[3], ct);
+                Console.WriteLine(JsonSerializer.Serialize(embedded, json));
                 return 0;
             case "catalog-status" when args.Length == 3 || args is [_, _, _, "--details"]:
                 var status = catalog.Status(ContentCatalog.ReadScope(configuration), args.Length == 4);

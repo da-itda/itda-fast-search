@@ -59,6 +59,10 @@ struct IndexStatus: Decodable, Sendable {
     let foldersFailed: Int
     let revision: String
     let error: String?
+    /// Documents with meaning vectors, out of those with indexed text; present once an AI model was used.
+    let embedded: Int?
+    let embeddable: Int?
+    let embedProblem: String?
 }
 
 struct SpotlightDocument: Codable, Sendable {
@@ -239,7 +243,14 @@ enum Catalog {
     }
 
     static func search(_ query: String) async throws -> SearchResponse {
-        try await JSONDecoder().decode(SearchResponse.self, from: request("catalog-search", query))
+        let model = embeddingModel()
+        let arguments = ["catalog-search", database.path, config.path, query] + (model.isEmpty ? [] : [model])
+        return try await JSONDecoder().decode(SearchResponse.self, from: execute(arguments))
+    }
+
+    /// Embeds indexed documents that have no meaning vectors yet. False when another process is already doing it.
+    static func embed(_ model: String) async throws -> Bool {
+        try await JSONDecoder().decode(Bool.self, from: request("catalog-embed", model))
     }
 
     static func related(_ path: String) async throws -> [RelatedItem] {
@@ -308,7 +319,7 @@ private final class EngineJob: @unchecked Sendable {
     func run() throws -> Data {
         let process = Process()
         let output = Pipe()
-        if arguments.first == "catalog-index" {
+        if arguments.first == "catalog-index" || arguments.first == "catalog-embed" {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/nice")
             process.arguments = ["-n", "8", executable.path] + arguments
         } else {

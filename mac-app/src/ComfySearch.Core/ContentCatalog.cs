@@ -33,7 +33,8 @@ public sealed record CatalogEstimate(long Files, CatalogIssue[] Excluded, Catalo
 
 public sealed record CatalogIssue(string Path, string Reason, bool Folder, string Kind = "problem");
 public sealed record CatalogStatus(string Phase, long Total, long Indexed, long Pending, long Failed, long FoldersFailed,
-    string Revision, string? Error = null, CatalogIssue[]? Issues = null, string? Current = null, long Cloud = 0, long Empty = 0, long MetadataOnly = 0, long Excluded = 0, long Limited = 0)
+    string Revision, string? Error = null, CatalogIssue[]? Issues = null, string? Current = null, long Cloud = 0, long Empty = 0, long MetadataOnly = 0, long Excluded = 0, long Limited = 0,
+    long Embedded = 0, long Embeddable = 0, string? EmbedProblem = null)
 {
     public static CatalogStatus Waiting { get; } = new("waiting", 0, 0, 0, 0, 0, "");
 }
@@ -641,10 +642,26 @@ public sealed partial class ContentCatalog(string path)
         long excluded = Convert.ToInt64(Scalar(db, "SELECT count(*) FROM folder_issues WHERE kind = 'excluded'", tx));
         string? error = Get(db, "error", tx);
         string phase = error is { Length: > 0 } ? "error" : Get(db, "phase", tx) ?? "waiting";
+        long embedded = 0, embeddable = 0;
+        string? embedProblem = null;
+        if (HasVectors(db, tx) && Get(db, "vector_model", tx) is { Length: > 0 })
+        {
+            using var vectors = Command(db, """
+                SELECT count(CASE WHEN EXISTS (SELECT 1 FROM vectors v WHERE v.file_id = f.id) THEN 1 END), count(*)
+                FROM files f WHERE f.state IN (1,2,6) AND EXISTS (SELECT 1 FROM chunks c WHERE c.file_id = f.id) AND
+                """ + ScopeFilter(scope, "f."), tx);
+            BindScope(vectors, scope);
+            using var counts = vectors.ExecuteReader();
+            counts.Read();
+            embedded = counts.GetInt64(0);
+            embeddable = counts.GetInt64(1);
+            embedProblem = Get(db, "vector_problem", tx) is { Length: > 0 } problem ? problem : null;
+        }
         return new CatalogStatus(phase, total, indexed, pending, failed, folders,
             $"{Get(db, "scan", tx)}/{phase}/{total}/{indexed}/{failed}/{folders}/{cloud}/{empty}", error,
             details ? Issues(db, scope, tx, hasKind) : null,
-            phase == "indexing" ? Get(db, "current", tx) : null, cloud, empty, metadataOnly, excluded, limited);
+            phase == "indexing" ? Get(db, "current", tx) : null, cloud, empty, metadataOnly, excluded, limited,
+            embedded, embeddable, embedProblem);
     }
 
     private static CatalogIssue[] Issues(SqliteConnection db, CatalogScope scope, SqliteTransaction tx, bool hasKind)
@@ -700,34 +717,9 @@ public sealed partial class ContentCatalog(string path)
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(model))
-        {
-            var meaning = new MeaningSearch(_path + ".meaning");
-            var byPath = metadata.ToDictionary(item => item.Entry.Path, StringComparer.Ordinal);
-            var candidates = ReadFiles().Where(file => FileSearch.InScope(file, question, question.Folder))
-                .OrderByDescending(file => file.ContentStatus == null)
-                .ThenByDescending(file => file.Entry.ModifiedUtc).Take(MeaningSearch.MaxDocuments).ToArray();
-            var previews = new List<NoteDocument>();
-            foreach (var file in candidates)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (Scalar(db, """
-                    SELECT substr(text, 1, 2400) FROM chunks
-                    JOIN files ON files.id = chunks.file_id WHERE path = $path AND state IN (1,2,6)
-                    ORDER BY position LIMIT 1
-                    """, transaction, ("$path", file.Path)) is not string preview)
-                    continue;
-                byPath.TryGetValue(file.Path, out var note);
-                previews.Add(new NoteDocument(file.Entry, preview, note?.Aliases ?? [], note?.Links ?? []));
-            }
-            transaction.Commit();
-            var selectedModel = (await meaning.GetLocalModelsAsync(ct)).FirstOrDefault(item =>
-                item.Name.Equals(model, StringComparison.OrdinalIgnoreCase) ||
-                item.Name.Equals(model + ":latest", StringComparison.OrdinalIgnoreCase))
-                ?? throw new ArgumentException($"로컬 Ollama에서 모델을 찾을 수 없습니다. ({model})");
-            return await meaning.FindAsync(selectedModel, new FileSnapshot(candidates),
-                NoteIndex.FromCatalog(previews, scope.Roots, ct), question, (_, _) => { }, ct);
-        }
+        // With a model, the query is embedded while the keyword search runs.
+        DateTime started = DateTime.UtcNow;
+        var queryVector = StartQueryVector(db, transaction, model, question);
 
         var matches = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         bool BodyContains(string file, string term)
@@ -743,8 +735,16 @@ public sealed partial class ContentCatalog(string path)
         var result = FileSearch.FindCatalog(ReadFiles(), question, view, limit, ct,
             NoteIndex.FromCatalog(metadata, scope.Roots, ct), BodyContains, path => ReadFiles(path).FirstOrDefault(),
             scope.Roots);
+        int compared = 0;
+        if (await AwaitQueryVector(queryVector, started, ct).ConfigureAwait(false) is float[] vector)
+        {
+            var scored = ScoreVectors(db, transaction, scope, vector, ct);
+            compared = scored.Count;
+            result = FileSearch.AddMeaning(result, MeaningHits(scored, result, question,
+                path => ReadFiles(path).FirstOrDefault()), question, view);
+        }
         transaction.Commit();
-        return new MeaningResult(result, 0);
+        return new MeaningResult(result, compared);
 
         IEnumerable<IndexedFile> ReadFiles(string? exact = null)
         {
@@ -752,10 +752,7 @@ public sealed partial class ContentCatalog(string path)
                 SELECT f.path, modified, created, bytes, f.state, title, captured, COALESCE(o.count, 0), f.mode,
                 """ + (hasKind ? " f.kind" : $" {(int)SearchItemKind.Other}") + """
                  FROM files f LEFT JOIN opens o ON f.path = o.path WHERE
-                """ + ScopeFilter(scope, "f.", includeEntries: hasKind &&
-                    string.IsNullOrWhiteSpace(model));
-            if (hasKind && !string.IsNullOrWhiteSpace(model))
-                sql += $" AND f.kind NOT IN ({(int)SearchItemKind.Application}, {(int)SearchItemKind.Folder})";
+                """ + ScopeFilter(scope, "f.", includeEntries: hasKind);
             if (exact != null)
                 sql += " AND f.path = $exact";
             if (question.FromUtc.HasValue)
@@ -1015,6 +1012,7 @@ public sealed partial class ContentCatalog(string path)
                         INSERT INTO chunks_fts(chunks_fts, rowid, searchable, folded) VALUES('delete', old.id, old.searchable, old.folded);
                     END;
                     """);
+                Execute(db, VectorSchema);
                 if (!HasEntryKind(db))
                 {
                     using var migration = db.BeginTransaction();

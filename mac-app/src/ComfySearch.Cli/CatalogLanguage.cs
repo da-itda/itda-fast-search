@@ -26,6 +26,8 @@ internal static class CatalogLanguage
         ["추출 가능한 텍스트가 없습니다. 스캔된 문서는 OCR이 필요합니다."] = "No text was found. Scanned documents require OCR.",
         ["읽는 동안 파일이 바뀌었습니다. 다음 색인에서 다시 확인합니다."] = "The file changed while it was being read. It will be retried.",
         ["로컬 Ollama에서 모델을 찾을 수 없습니다."] = "The model was not found in your local Ollama installation.",
+        ["Ollama에 연결할 수 없습니다. Ollama를 실행하면 AI 색인을 이어서 만듭니다."] =
+            "Ollama is not running. The AI index continues when Ollama is running.",
         ["Ollama 연결 시간이 초과되었습니다."] = "The connection to Ollama timed out.",
         ["임베딩 모델의 벡터 길이가 일치하지 않습니다."] = "The embedding model returned inconsistent vector lengths.",
         ["임베딩 모델이 유효한 벡터를 반환하지 않았습니다."] = "The embedding model did not return a valid vector.",
@@ -58,7 +60,8 @@ internal static class CatalogLanguage
     public static CatalogStatus Translate(CatalogStatus value) => !English ? value : value with
     {
         Error = Translate(value.Error),
-        Issues = value.Issues?.Select(Translate).ToArray()
+        Issues = value.Issues?.Select(Translate).ToArray(),
+        EmbedProblem = Translate(value.EmbedProblem)
     };
 
     public static SearchResponse Translate(SearchResponse value) => !English ? value : value with

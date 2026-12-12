@@ -16,6 +16,10 @@ Open Spotlight and enter a document title, an Obsidian note alias, or text from 
 
 While Fast Search Itda is running, changes in watched folders refresh the local index and the affected Spotlight results. The app skips online-only content. macOS controls result layout and ranking. In **Spotlight Settings**, you can narrow the folders or select **Turn Off** to remove the entries Fast Search Itda added. Use **Refresh Now** in the menu bar for a manual update.
 
+## Search by Meaning
+
+To also find documents whose words differ from your search, install [Ollama](https://ollama.com/download/mac), run `ollama pull bge-m3`, and enter `bge-m3` under **AI Semantic Search** in Settings. After indexing, the app prepares each indexed document once in the background; the menu bar shows the progress. Searches in the app and in Raycast then list documents close in meaning after the word matches, marked as similar in meaning. Without Ollama, word search works as before.
+
 ## Build Locally
 
 Install Xcode command-line tools and the .NET 10 SDK, then run:
@@ -37,6 +41,8 @@ python3 tests/catalog-result-kinds.py "$engine"
 python3 tests/catalog-smoke.py "$engine"
 python3 tests/catalog-spotlight.py "$engine"
 python3 tests/catalog-adoption.py "$engine"
+python3 tests/catalog-related.py "$engine"
+python3 tests/catalog-semantic.py "$engine"
 ./tests/catalog-monitor-mac.sh
 ./tests/spotlight-mac.sh
 ```

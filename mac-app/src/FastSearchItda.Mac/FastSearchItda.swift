@@ -237,6 +237,8 @@ final class SearchModel: ObservableObject {
     @Published private(set) var watching = UserDefaults.standard.bool(forKey: "watchSearchFolders")
     var hasSavedSettings: Bool { UserDefaults.standard.object(forKey: "watchSearchFolders") != nil }
     @Published private(set) var refreshing = false
+    @Published private(set) var embedding = false
+    private var embedTask: Task<Void, Never>?
     @Published private(set) var lastRefresh = UserDefaults.standard.object(forKey: "lastIndexRefresh") as? Date
     @Published private(set) var watchError: String?
     @Published var error: String?
@@ -292,7 +294,34 @@ final class SearchModel: ObservableObject {
         refreshQueue.request(immediate: true)
     }
 
+    /// Builds meaning vectors in the background when an AI model is set. Search works meanwhile.
+    func startEmbedding() {
+        embedTask?.cancel()
+        let name = Catalog.embeddingModel()
+        guard !name.isEmpty, !roots.isEmpty else { return }
+        embedTask = Task {
+            embedding = true
+            let poll = Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(2))
+                    if let snapshot = try? await Catalog.status(), !Task.isCancelled { index = snapshot }
+                }
+            }
+            defer { poll.cancel(); embedding = false }
+            _ = try? await Catalog.embed(name)
+            guard !Task.isCancelled else { return }
+            if let snapshot = try? await Catalog.status() { index = snapshot }
+            search(clear: false)
+        }
+    }
+
+    func embeddingModelChanged() {
+        search(clear: false)
+        startEmbedding()
+    }
+
     func stop() {
+        embedTask?.cancel()
         monitor.stop()
         refreshQueue.stop()
         statusTask?.cancel()
@@ -334,6 +363,8 @@ final class SearchModel: ObservableObject {
         }
         // Give a publishing pass a stable catalog generation before advancing the writer.
         guard !spotlight.busy else { return false }
+        // Content comes first; meaning vectors resume after the refresh.
+        embedTask?.cancel()
         refreshing = true
         pollStatus()
         defer { refreshing = false }
@@ -346,6 +377,7 @@ final class SearchModel: ObservableObject {
                 UserDefaults.standard.set(lastRefresh, forKey: "lastIndexRefresh")
                 spotlight.syncIfNeeded(after: snapshot)
             }
+            if didScan && snapshot.phase == "ready" { startEmbedding() }
             search(clear: false)
             return didScan
         } catch is CancellationError {
@@ -670,6 +702,8 @@ struct ResultRow: View {
     private var subtitle: String {
         let folder = (hit.folder as NSString).abbreviatingWithTildeInPath
         if let via = hit.via { return "Linked from \(via) · \(folder)" }
+        // Found by meaning only: the typed words may not appear in the file.
+        if hit.sources == ["Semantic"] { return "Similar in meaning · \(folder)" }
         if hit.sources.contains("Alias") { return "Note alias · \(folder)" }
         if hit.sources.contains("Body") { return "Content match · \(folder)" }
         return folder

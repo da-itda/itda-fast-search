@@ -41,6 +41,9 @@ private struct MenuBarContents: View {
                     Text("Last updated \(date.formatted(date: .abbreviated, time: .shortened))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if let ai = aiStatus {
+                    Label(ai, systemImage: "sparkles").font(.caption).foregroundStyle(.secondary)
+                }
                 if let error = model.watchError ?? model.index?.error ?? spotlight.error {
                     Text(error).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(3).help(error)
@@ -101,6 +104,14 @@ private struct MenuBarContents: View {
         }
         let folders = model.roots.count == 1 ? "1 folder" : "\(model.roots.count.formatted()) folders"
         return model.watching ? "Watching \(folders)" : "Automatic refresh is off"
+    }
+
+    private var aiStatus: String? {
+        guard let index = model.index, let total = index.embeddable, let done = index.embedded, total > 0 else { return nil }
+        if let problem = index.embedProblem { return problem }
+        if done >= total { return "AI search ready for \(total.formatted()) documents" }
+        return model.embedding ? "Preparing AI search: \(done.formatted()) of \(total.formatted()) documents"
+            : "AI search covers \(done.formatted()) of \(total.formatted()) documents"
     }
 
     private var spotlightStatus: String {

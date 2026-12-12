@@ -19,7 +19,9 @@ public sealed class MeaningSearch
         UseProxy = false
     })
     {
-        BaseAddress = new Uri("http://127.0.0.1:11434/"),
+        // Always loopback; checks may move it to another port so a real Ollama is left alone.
+        BaseAddress = new Uri($"http://127.0.0.1:{(int.TryParse(Environment.GetEnvironmentVariable(
+            "COMFY_SEARCH_OLLAMA_PORT"), out int port) && port is > 0 and < 65536 ? port : 11434)}/"),
         Timeout = TimeSpan.FromMinutes(2),
         MaxResponseContentBufferSize = 8 * 1024 * 1024
     };
@@ -122,10 +124,12 @@ public sealed class MeaningSearch
         }
     }
 
-    private async Task<float[][]> EmbedAsync(string model, string[] input, CancellationToken ct)
+    /// <summary>Returns one unit-length vector per input from the local Ollama model.</summary>
+    public async Task<float[][]> EmbedAsync(string model, string[] input, CancellationToken ct)
     {
-        using var response = await _client.PostAsJsonAsync("api/embed", new { model, input, truncate = true }, ct)
-            .ConfigureAwait(false);
+        // Keep the model loaded between searches so typing does not wait for it to load again.
+        using var response = await _client.PostAsJsonAsync("api/embed",
+            new { model, input, truncate = true, keep_alive = "30m" }, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<EmbeddingResponse>(cancellationToken: ct).ConfigureAwait(false);
         var vectors = body?.Embeddings;

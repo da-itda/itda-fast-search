@@ -127,10 +127,13 @@ export class SearchEngine {
   async start(onFailure: (error: Error) => void) {
     const { directory, configuration, database, log } = paths();
     await mkdir(directory, { recursive: true, mode: 0o700 });
+    // With an AI model set, the same process prepares meaning vectors after the content.
+    const model = (await loadPreferences()).embeddingModel?.trim();
+    const args = ["-n", "8", this.executable, "catalog-index", database, configuration, ...(model ? ["--model", model] : [])];
     const output = openSync(log, "a", 0o600);
     let child;
     try {
-      child = spawn("/usr/bin/nice", ["-n", "8", this.executable, "catalog-index", database, configuration], {
+      child = spawn("/usr/bin/nice", args, {
         detached: true,
         stdio: ["ignore", "ignore", output],
         env: engineEnvironment,

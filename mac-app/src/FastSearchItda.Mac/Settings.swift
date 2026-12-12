@@ -203,9 +203,10 @@ struct MenuBarSettings: View {
             Section {
                 TextField("Ollama model", text: $embeddingModel, prompt: Text("bge-m3"))
             } header: {
-                Text("AI Semantic Search (Raycast)")
+                Text("AI Semantic Search")
             } footer: {
-                Text("Enter a local Ollama embedding model to search by meaning in Raycast. Leave blank to turn it off.")
+                Text("Enter a local Ollama embedding model, such as bge-m3, to also find documents by what they say. "
+                     + "Documents are prepared in the background after indexing. Leave blank to turn it off.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -305,6 +306,7 @@ struct MenuBarSettings: View {
             do { try Catalog.saveEmbeddingModel(embeddingModel) }
             catch { model.error = error.localizedDescription; return }
             originalModel = embeddingModel
+            model.embeddingModelChanged()
         }
         if draft == original && watching == model.watching && !(model.spotlight.folders.isEmpty && includeInSpotlight) {
             saved = true
