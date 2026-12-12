@@ -124,6 +124,17 @@ public sealed class MeaningSearch
         }
     }
 
+    /// <summary>
+    /// Loads the model in Ollama ahead of a search, for example when a search window opens, so the first query
+    /// after the model was unloaded still gets meaning results within the search's short wait.
+    /// </summary>
+    public static async Task WarmAsync(string model, CancellationToken ct)
+    {
+        try { await new MeaningSearch("").EmbedAsync(model.Trim(), ["warm"], ct).ConfigureAwait(false); }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or InvalidDataException
+            or System.Text.Json.JsonException or OperationCanceledException) { }
+    }
+
     /// <summary>Returns one unit-length vector per input from the local Ollama model.</summary>
     public async Task<float[][]> EmbedAsync(string model, string[] input, CancellationToken ct)
     {

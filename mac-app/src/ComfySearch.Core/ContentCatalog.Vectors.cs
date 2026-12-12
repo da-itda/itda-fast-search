@@ -12,7 +12,9 @@ public sealed partial class ContentCatalog
     // Pieces keep a match deep inside a long document visible. Long documents contribute their first pieces only.
     private const int PieceChars = 800, MaxPieces = 30, PiecesPerRequest = 16, FilesPerWrite = 8, PendingPage = 512;
     // Files found only by meaning: a few, and only those close to the best one. Tuned with bge-m3.
-    private const int MaxMeaningHits = 12, MeaningCandidates = 200;
+    // Nearest documents always exist, even when nothing matches, and their scores overlap with real matches
+    // (bge-m3: 0.48-0.70 for wanted documents, 0.43-0.60 for the best unrelated one), so the list stays short.
+    private const int MaxMeaningHits = 5, MeaningCandidates = 200;
     private const float MeaningMargin = 0.08f, MeaningFloor = 0.35f;
     private static readonly TimeSpan QueryBudget = TimeSpan.FromSeconds(1.5);
     private const string OllamaUnavailable = "Ollama에 연결할 수 없습니다. Ollama를 실행하면 AI 색인을 이어서 만듭니다.";

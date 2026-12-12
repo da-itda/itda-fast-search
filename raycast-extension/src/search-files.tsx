@@ -61,25 +61,29 @@ function SearchView({ executable, fallbackText }: { executable: string; fallback
   const [loadingScope, setLoadingScope] = useState(true);
   const [run, setRun] = useState(0);
   const [text, setText] = useState(fallbackText);
-  const [semantic, setSemantic] = useState(false);
   const [showFileInfo, setShowFileInfo] = useState(false);
   const [status, setStatus] = useState<IndexStatus>();
   const latestStatus = useRef<IndexStatus>(undefined);
   const [statusError, setStatusError] = useState<string>();
   const [state, setState] = useState<{ key: string; result?: Result; error?: string }>();
   const query = text.trim();
-  const selectedModel = semantic && model ? model : undefined;
+  // With an AI model set, every search also lists files close in meaning after the word matches.
+  const selectedModel = model || undefined;
   const key = JSON.stringify([query, selectedModel, run]);
 
   useEffect(() => {
     let active = true;
-    loadPreferences().then((value) => { if (active) setModel(value.embeddingModel?.trim() || undefined); });
+    loadPreferences().then((value) => {
+      const chosen = value.embeddingModel?.trim() || undefined;
+      if (chosen) client.warm(chosen);
+      if (active) setModel(chosen);
+    });
     loadScope().then(
       (value) => { if (active) setScope(value); },
       (error: Error) => { if (active) setScopeError(error.message); },
     ).finally(() => { if (active) setLoadingScope(false); });
     return () => { active = false; };
-  }, []);
+  }, [client]);
 
   useEffect(() => {
     if (!scope) return;
@@ -173,12 +177,14 @@ function SearchView({ executable, fallbackText }: { executable: string; fallback
 
   const current = query && state?.key === key ? state : undefined;
   const result = current?.result;
-  const sections = !result ? [] : semantic
-    ? [{ title: "AI Semantic Search", hits: result.hits }]
-    : resultGroups.map(({ kind, title }) => ({
+  const meaningOnly = (hit: Result["hits"][number]) => hit.sources.length === 1 && hit.sources[0] === "Semantic";
+  const sections = !result ? [] : [
+    ...resultGroups.map(({ kind, title }) => ({
       title,
-      hits: result.hits.filter((hit) => (hit.kind ?? "other") === kind),
-    })).filter(({ hits }) => hits.length > 0);
+      hits: result.hits.filter((hit) => !meaningOnly(hit) && (hit.kind ?? "other") === kind),
+    })),
+    { title: "Similar in Meaning", hits: result.hits.filter(meaningOnly) },
+  ].filter(({ hits }) => hits.length > 0);
   const waiting = Boolean(query && !current);
   const building = !status || ["waiting", "discovering", "indexing"].includes(status.phase);
   const problems = (status?.failed ?? 0) + (status?.foldersFailed ?? 0);
@@ -198,18 +204,13 @@ function SearchView({ executable, fallbackText }: { executable: string; fallback
   const refreshAction = <Action title="Refresh Index" icon={Icon.ArrowClockwise} onAction={refreshIndex} />;
   const nativeAction = <Action.Open title="Open Search in Mac App" icon={Icon.AppWindow}
     target={`fast-search-itda://search?q=${encodeURIComponent(query)}`} />;
-  const modeAction = model && query && !waiting && (
-    <Action title={semantic ? "Keyword Search" : "AI Semantic Search"}
-      icon={semantic ? Icon.MagnifyingGlass : Icon.Stars} onAction={() => setSemantic(!semantic)}
-    />
-  );
 
   return (
     <List
       navigationTitle="Fast Search Itda"
       searchBarPlaceholder="Search apps, folders, and files"
       searchText={text}
-      onSearchTextChange={(value) => { if (value.trim() !== query) setSemantic(false); setText(value); }}
+      onSearchTextChange={setText}
       filtering={false}
       isShowingDetail={showFileInfo && Boolean(result?.hits.length)}
       isLoading={waiting || (building && !indexError)}
@@ -249,7 +250,6 @@ function SearchView({ executable, fallbackText }: { executable: string; fallback
                   {preview && <Action.ToggleQuickLook title="Quick Look" />}
                   <Action.CopyToClipboard title="Copy Path" content={hit.path} />
                   {nativeAction}
-                  {modeAction}
                   <ActionPanel.Section>{statusAction}{editAction}{refreshAction}</ActionPanel.Section>
                 </ActionPanel>}
               />
@@ -259,7 +259,7 @@ function SearchView({ executable, fallbackText }: { executable: string; fallback
       )) : (
         <List.Section title="Search">
           <List.Item title={title} subtitle={current?.error} icon={current?.error ? Icon.Warning : Icon.MagnifyingGlass}
-            actions={<ActionPanel>{statusAction}{editAction}{refreshAction}{nativeAction}{modeAction}
+            actions={<ActionPanel>{statusAction}{editAction}{refreshAction}{nativeAction}
             </ActionPanel>}
           />
         </List.Section>

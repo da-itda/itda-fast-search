@@ -162,6 +162,11 @@ export class SearchEngine {
     return this.request<Result>("catalog-search", model ? [query, model] : [query], signal);
   }
 
+  /** Loads the AI model in Ollama while the user types, so the first query still gets meaning results. */
+  warm(model: string) {
+    run(this.executable, ["meaning-warm", model], { env: engineEnvironment }).catch(() => undefined);
+  }
+
   related(path: string, signal?: AbortSignal) {
     return this.request<RelatedFile[]>("catalog-related", [path], signal);
   }

@@ -10,6 +10,7 @@ const string usage = """
     comfy-search serve  --root <folder> [--root <folder> ...] [--cache <folder>]
     comfy-search catalog-index <database> <scope.json> [--report] [--model <name>]
     comfy-search catalog-embed <database> <scope.json> <model>
+    comfy-search meaning-warm <model>
     comfy-search catalog-adopt <database> <legacy-database>
     comfy-search catalog-status <database> <scope.json> [--details]
     comfy-search catalog-search <database> <scope.json> <query> [model]
@@ -43,6 +44,11 @@ var ct = cancellation.Token;
 
 try
 {
+    if (args is ["meaning-warm", var warmModel])
+    {
+        await MeaningSearch.WarmAsync(warmModel, ct);
+        return 0;
+    }
     if (args.Length >= 3 && args[0].StartsWith("catalog-", StringComparison.Ordinal))
     {
         var catalog = new ContentCatalog(AbsolutePath(args[1]));

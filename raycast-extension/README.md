@@ -6,7 +6,7 @@ Search apps, folders, documents, and Obsidian notes on your Mac. Fast Search Itd
 - Search file names, paths, dates, and indexed content. Try `ext:pdf last 7 days` or `in:"Client Files"`.
 - Add an Obsidian vault as a search folder to find Markdown content, frontmatter aliases, and related wiki-linked notes.
 - Show Related Files (⌘R) lists other versions, files from the same folder and day, files you opened together, and linked notes, each with the reason.
-- Open a result, show it in Finder, or press Space to use Quick Look on supported files. With an AI model chosen in the app, documents close in meaning follow the word matches.
+- Open a result, show it in Finder, or press Space to use Quick Look on supported files. With an AI model chosen in the app, up to five documents close in meaning follow the word matches under **Similar in Meaning**.
 
 ## Open from Spotlight
 

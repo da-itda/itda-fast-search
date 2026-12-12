@@ -412,6 +412,10 @@ public static class FileSearch
         {
             if (_prioritizeKeywords && catalog)
             {
+                // Files found only by meaning are listed together after every word match, as their own group.
+                bool xMeaning = x.Source == MatchSource.Semantic, yMeaning = y.Source == MatchSource.Semantic;
+                if (xMeaning != yMeaning)
+                    return xMeaning ? 1 : -1;
                 if (GroupsByKind)
                 {
                     int kind = x.File.Kind.CompareTo(y.File.Kind);

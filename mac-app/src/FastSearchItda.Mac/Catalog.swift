@@ -248,6 +248,13 @@ enum Catalog {
         return try await JSONDecoder().decode(SearchResponse.self, from: execute(arguments))
     }
 
+    /// Loads the AI model in Ollama while the user types, so the first query still gets meaning results.
+    static func warmMeaning() {
+        let model = embeddingModel()
+        guard !model.isEmpty else { return }
+        Task.detached(priority: .utility) { _ = try? await execute(["meaning-warm", model]) }
+    }
+
     /// Embeds indexed documents that have no meaning vectors yet. False when another process is already doing it.
     static func embed(_ model: String) async throws -> Bool {
         try await JSONDecoder().decode(Bool.self, from: request("catalog-embed", model))

@@ -150,6 +150,22 @@ def main():
         assert run("catalog-embed", "other-embed") is True
         assert run("catalog-status")["embedded"] == 3
 
+        # Meaning-only files form their own short group after every word match, whatever its kind.
+        for number in range(7):
+            write(f"주문/주문 {number}.txt", f"사료 {number}번 주문")
+        write("사진/강아지.png", "")
+        run("catalog-index", "--model", "other-embed")
+        listed = [(Path(hit["path"]).name, hit["sources"]) for hit in run("catalog-search", "강아지", "other-embed")["hits"]]
+        meaning = [index for index, (_, sources) in enumerate(listed) if sources == ["Semantic"]]
+        assert 0 < len(meaning) <= 5, f"At most five meaning-only files: {listed}"
+        assert meaning == list(range(len(listed) - len(meaning), len(listed))), f"Meaning-only files come last: {listed}"
+        assert {"확인증.txt", "강아지.png"} <= {name for name, _ in listed[:meaning[0]]}, listed
+
+        # Opening a search window can load the model ahead of the first query.
+        before = ollama.texts
+        subprocess.check_call([str(engine), "meaning-warm", "other-embed"], timeout=30, env=environment)
+        assert ollama.texts == before + 1, "meaning-warm sends one small request"
+
         # Without Ollama the search still answers by words, and the index says why it is behind.
         ollama.stop()
         started = time.time()
@@ -160,7 +176,8 @@ def main():
         status = run("catalog-status")
         assert status["embedProblem"] and status["embedded"] < status["embeddable"], status
         print("PASS: whole-index meaning, words first, initials skipped, changed text re-embedded, "
-              "model mismatch ignored, model switch rebuilds, Ollama down falls back to words")
+              "model mismatch ignored, model switch rebuilds, meaning group last and short, warm-up, "
+              "Ollama down falls back to words")
 
 
 if __name__ == "__main__":

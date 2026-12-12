@@ -187,6 +187,7 @@ final class SearchAppDelegate: NSObject, NSApplicationDelegate {
             created.center()
             window = created
         }
+        Catalog.warmMeaning()
         window?.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate()
     }
@@ -484,8 +485,9 @@ struct SearchWindow: View {
     @State private var showSpotlight = false
     @AppStorage("showRelatedFiles") private var showRelated = true
 
+    // Files found only by meaning are listed last, as their own section.
     private let sections = [("application", "Apps"), ("folder", "Folders"),
-                            ("document", "Documents"), ("other", "Other")]
+                            ("document", "Documents"), ("other", "Other"), ("meaning", "Similar in Meaning")]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -520,7 +522,7 @@ struct SearchWindow: View {
                 HStack(spacing: 0) {
                 List(selection: $model.selected) {
                     ForEach(sections, id: \.0) { kind, title in
-                        let matches = model.hits.filter { $0.kind == kind }
+                        let matches = model.hits.filter { ($0.sources == ["Semantic"] ? "meaning" : $0.kind) == kind }
                         if !matches.isEmpty {
                             Section(title) {
                                 ForEach(matches) { hit in
@@ -702,8 +704,6 @@ struct ResultRow: View {
     private var subtitle: String {
         let folder = (hit.folder as NSString).abbreviatingWithTildeInPath
         if let via = hit.via { return "Linked from \(via) · \(folder)" }
-        // Found by meaning only: the typed words may not appear in the file.
-        if hit.sources == ["Semantic"] { return "Similar in meaning · \(folder)" }
         if hit.sources.contains("Alias") { return "Note alias · \(folder)" }
         if hit.sources.contains("Body") { return "Content match · \(folder)" }
         return folder
