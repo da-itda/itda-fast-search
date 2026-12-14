@@ -174,13 +174,13 @@ def main():
         assert run("catalog-status")["embedded"] == 3
 
         # Meaning-only files form their own short group after every word match, whatever its kind.
-        for number in range(7):
+        for number in range(10):
             write(f"주문/주문 {number}.txt", f"사료 {number}번 주문")
         write("사진/강아지.png", "")
         run("catalog-index", "--model", "other-embed")
         listed = [(Path(hit["path"]).name, hit["sources"]) for hit in run("catalog-search", "강아지", "other-embed")["hits"]]
         meaning = [index for index, (_, sources) in enumerate(listed) if sources == ["Semantic"]]
-        assert 0 < len(meaning) <= 5, f"At most five meaning-only files: {listed}"
+        assert 0 < len(meaning) <= 8, f"At most eight meaning-only files: {listed}"
         assert meaning == list(range(len(listed) - len(meaning), len(listed))), f"Meaning-only files come last: {listed}"
         assert {"확인증.txt", "강아지.png"} <= {name for name, _ in listed[:meaning[0]]}, listed
 

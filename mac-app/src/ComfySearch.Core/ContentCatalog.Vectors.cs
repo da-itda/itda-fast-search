@@ -12,10 +12,11 @@ public sealed partial class ContentCatalog
     // Pieces keep a match deep inside a long document visible. Long documents contribute their first pieces only.
     private const int PieceChars = 800, MaxPieces = 30, PiecesPerRequest = 16, FilesPerWrite = 8, PendingPage = 512;
     // Files found only by meaning: a few, and only those close to the best one. Tuned with bge-m3.
-    // Nearest documents always exist, even when nothing matches, and their scores overlap with real matches
-    // (bge-m3: 0.48-0.70 for wanted documents, 0.43-0.60 for the best unrelated one), so the list stays short.
-    private const int MaxMeaningHits = 5, MeaningCandidates = 200;
-    private const float MeaningMargin = 0.08f, MeaningFloor = 0.35f;
+    // This finds files, so a wanted file in the list matters more than a few unrelated ones below the word matches.
+    // Measured on 587 documents with 22 paraphrased queries: 5 results within 0.08 of the best found 16 (bge-m3);
+    // 8 within 0.15 found 18 (embeddinggemma with task prefixes: 19); more than 8 added almost nothing.
+    private const int MaxMeaningHits = 8, MeaningCandidates = 200;
+    private const float MeaningMargin = 0.15f, MeaningFloor = 0.35f;
     private static readonly TimeSpan QueryBudget = TimeSpan.FromSeconds(1.5);
     // Once word matches are on screen, meaning matches may arrive later: a CPU-only Ollama took about 4 s per batch
     // while preparing documents and 1.3 s to load the model (measured on Windows, 2026-12-14).
