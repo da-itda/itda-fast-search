@@ -158,8 +158,43 @@ export class SearchEngine {
     return this.request<IndexStatus>("catalog-status", details ? ["--details"] : [], signal);
   }
 
-  search(query: string, model?: string, signal?: AbortSignal) {
-    return this.request<Result>("catalog-search", model ? [query, model] : [query], signal);
+  /**
+   * With an AI model, word matches may arrive first (the model is loading or busy preparing documents);
+   * `early` shows them, and the returned promise gives the full list with files close in meaning.
+   */
+  search(query: string, model?: string, signal?: AbortSignal, early?: (result: Result) => void) {
+    if (!model) return this.request<Result>("catalog-search", [query], signal);
+    const { database, configuration } = paths();
+    return new Promise<Result>((resolve, reject) => {
+      const child = spawn(this.executable, ["catalog-search", database, configuration, query, model, "--stream"],
+        { env: engineEnvironment, signal, stdio: ["ignore", "pipe", "pipe"] });
+      let pending = "";
+      let errors = "";
+      let last: Result | undefined;
+      const take = (line: string) => {
+        if (!line.trim()) return;
+        last = JSON.parse(line) as Result;
+        early?.(last);
+      };
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        pending += chunk;
+        for (let end = pending.indexOf("\n"); end >= 0; end = pending.indexOf("\n")) {
+          take(pending.slice(0, end));
+          pending = pending.slice(end + 1);
+        }
+      });
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => { errors += chunk; });
+      child.on("error", reject);
+      child.on("close", (code) => {
+        try {
+          take(pending);
+          if (code === 0 && last) resolve(last);
+          else reject(new Error(errors.trim() || "The search engine could not finish the request."));
+        } catch (error) {
+          reject(error as Error);
+        }
+      });
+    });
   }
 
   /** Loads the AI model in Ollama while the user types, so the first query still gets meaning results. */

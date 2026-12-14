@@ -128,7 +128,9 @@ function SearchView({ executable, fallbackText }: { executable: string; fallback
       if (revision !== lastRevision) {
         lastRevision = revision;
         try {
-          const result = await client.search(query, selectedModel, controller.signal);
+          const result = await client.search(query, selectedModel, controller.signal, (early) => {
+            if (!controller.signal.aborted) setState({ key, result: early });
+          });
           if (!controller.signal.aborted) setState({ key, result });
         } catch (error) {
           if (!controller.signal.aborted) setState({ key, error: (error as Error).message });

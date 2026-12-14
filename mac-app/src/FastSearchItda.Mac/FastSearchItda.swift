@@ -425,11 +425,12 @@ final class SearchModel: ObservableObject {
             defer { if !Task.isCancelled { checking = false } }
             do {
                 if clear { try await Task.sleep(for: .milliseconds(160)) }
-                let results = try await Catalog.search(term)
-                guard !Task.isCancelled else { return }
-                total = results.total
-                hits = results.hits
-                if !hits.contains(where: { $0.id == selected }) { selected = hits.first?.id }
+                for try await results in Catalog.search(term) {
+                    guard !Task.isCancelled else { return }
+                    total = results.total
+                    hits = results.hits
+                    if !hits.contains(where: { $0.id == selected }) { selected = hits.first?.id }
+                }
             } catch is CancellationError {} catch { self.error = error.localizedDescription }
         }
     }

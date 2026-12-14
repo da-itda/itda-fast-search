@@ -242,10 +242,30 @@ enum Catalog {
         return try JSONDecoder().decode(Estimate.self, from: data).files
     }
 
-    static func search(_ query: String) async throws -> SearchResponse {
+    /// Word matches first when the AI model is slow (loading, or busy preparing documents), then the full list
+    /// with files close in meaning. Without a model, or with a quick one, a single complete list.
+    static func search(_ query: String) -> AsyncThrowingStream<SearchResponse, Error> {
         let model = embeddingModel()
-        let arguments = ["catalog-search", database.path, config.path, query] + (model.isEmpty ? [] : [model])
-        return try await JSONDecoder().decode(SearchResponse.self, from: execute(arguments))
+        let arguments = ["catalog-search", database.path, config.path, query] + (model.isEmpty ? [] : [model, "--stream"])
+        let job = EngineJob(engine: engineURL, arguments: arguments)
+        return AsyncThrowingStream { continuation in
+            let worker = Task.detached {
+                do {
+                    _ = try job.run { line in
+                        if let response = try? JSONDecoder().decode(SearchResponse.self, from: line) {
+                            continuation.yield(response)
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                job.cancel()
+                worker.cancel()
+            }
+        }
     }
 
     /// Loads the AI model in Ollama while the user types, so the first query still gets meaning results.
@@ -288,9 +308,10 @@ enum Catalog {
         try await execute([command, database.path, config.path] + (argument.map { [$0] } ?? []))
     }
 
+    private static var engineURL: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/comfy-search") }
+
     private static func execute(_ parameters: [String]) async throws -> Data {
-        let engine = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/comfy-search")
-        let job = EngineJob(engine: engine, arguments: parameters)
+        let job = EngineJob(engine: engineURL, arguments: parameters)
         return try await withTaskCancellationHandler {
             try await Task.detached { try job.run() }.value
         } onCancel: {
@@ -323,7 +344,8 @@ private final class EngineJob: @unchecked Sendable {
         }
     }
 
-    func run() throws -> Data {
+    /// Runs the engine and returns everything it printed. `line`, when given, receives each output line as it arrives.
+    func run(line: ((Data) -> Void)? = nil) throws -> Data {
         let process = Process()
         let output = Pipe()
         if arguments.first == "catalog-index" || arguments.first == "catalog-embed" {
@@ -345,7 +367,23 @@ private final class EngineJob: @unchecked Sendable {
             try process.run()
             active = process
         }
-        let bytes = output.fileHandleForReading.readDataToEndOfFile()
+        var bytes = Data()
+        if let line {
+            var pending = Data()
+            while true {
+                let chunk = output.fileHandleForReading.availableData
+                if chunk.isEmpty { break }
+                bytes.append(chunk)
+                pending.append(chunk)
+                while let end = pending.firstIndex(of: UInt8(ascii: "\n")) {
+                    line(pending[pending.startIndex..<end])
+                    pending.removeSubrange(pending.startIndex...end)
+                }
+            }
+            if !pending.isEmpty { line(pending) }
+        } else {
+            bytes = output.fileHandleForReading.readDataToEndOfFile()
+        }
         process.waitUntilExit()
         try lock.withLock {
             active = nil

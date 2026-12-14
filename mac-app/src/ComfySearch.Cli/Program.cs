@@ -13,7 +13,7 @@ const string usage = """
     comfy-search meaning-warm <model>
     comfy-search catalog-adopt <database> <legacy-database>
     comfy-search catalog-status <database> <scope.json> [--details]
-    comfy-search catalog-search <database> <scope.json> <query> [model]
+    comfy-search catalog-search <database> <scope.json> <query> [model [--stream]]
     comfy-search catalog-estimate <database> <scope.json>
     comfy-search catalog-open <database> <file>
     comfy-search catalog-related <database> <scope.json> <file>
@@ -81,12 +81,13 @@ try
                 var status = catalog.Status(ContentCatalog.ReadScope(configuration), args.Length == 4);
                 Console.WriteLine(JsonSerializer.Serialize(CatalogLanguage.Translate(status), json));
                 return 0;
-            case "catalog-search" when args.Length is 4 or 5:
-                string? selectedModel = args.Length == 5 ? args[4] : null;
-                var answer = await catalog.SearchAsync(ContentCatalog.ReadScope(configuration), args[3], selectedModel, ct);
-                var catalogResult = SearchSession.ToResponse(1, answer.Result,
-                    selectedModel == null ? null : answer.DocumentsCompared);
-                Console.WriteLine(JsonSerializer.Serialize(CatalogLanguage.Translate(catalogResult), json));
+            case "catalog-search" when args.Length is 4 or 5 || args is [_, _, _, _, _, "--stream"]:
+                // With --stream, word matches may come first on their own line; the last line is always the full answer.
+                string? selectedModel = args.Length >= 5 ? args[4] : null;
+                void Write(MeaningResult found) => Console.WriteLine(JsonSerializer.Serialize(CatalogLanguage.Translate(
+                    SearchSession.ToResponse(1, found.Result, selectedModel == null ? null : found.DocumentsCompared)), json));
+                Write(await catalog.SearchAsync(ContentCatalog.ReadScope(configuration), args[3], selectedModel, ct,
+                    args.Length == 6 ? Write : null));
                 return 0;
             case "catalog-related" when args.Length == 4:
                 var related = catalog.Related(ContentCatalog.ReadScope(configuration), AbsolutePath(args[3]), ct);

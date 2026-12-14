@@ -680,11 +680,17 @@ public sealed partial class ContentCatalog(string path)
         return [.. issues];
     }
 
-    public Task<MeaningResult> SearchAsync(CatalogScope scope, string query, string? model, CancellationToken ct) =>
-        SearchAsync(scope, SearchQuestion.Parse(query, DateTimeOffset.Now), SearchView.Default, 30, model, ct);
+    public Task<MeaningResult> SearchAsync(CatalogScope scope, string query, string? model, CancellationToken ct,
+        Action<MeaningResult>? words = null) =>
+        SearchAsync(scope, SearchQuestion.Parse(query, DateTimeOffset.Now), SearchView.Default, 30, model, ct, words);
 
+    /// <param name="words">
+    /// When given, word matches are handed over as soon as they are ready if the model is slow to answer (loading,
+    /// or busy preparing documents), and the search then waits longer for meaning matches before returning them all.
+    /// Without it, a slow model is skipped after a short wait so the caller always gets one prompt answer.
+    /// </param>
     public async Task<MeaningResult> SearchAsync(CatalogScope scope, SearchQuestion question, SearchView view,
-        int? limit, string? model, CancellationToken ct)
+        int? limit, string? model, CancellationToken ct, Action<MeaningResult>? words = null)
     {
         scope = scope.Normalize();
         using var db = Open(writer: false);
@@ -736,7 +742,17 @@ public sealed partial class ContentCatalog(string path)
             NoteIndex.FromCatalog(metadata, scope.Roots, ct), BodyContains, path => ReadFiles(path).FirstOrDefault(),
             scope.Roots);
         int compared = 0;
-        if (await AwaitQueryVector(queryVector, started, ct).ConfigureAwait(false) is float[] vector)
+        var budget = QueryBudget;
+        if (queryVector != null && words != null)
+        {
+            // A warm model answers within this grace, giving one list instead of two in quick succession.
+            await Task.WhenAny(queryVector, Task.Delay(WordsGrace, ct)).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (!queryVector.IsCompleted)
+                words(new MeaningResult(result, 0));
+            budget = StreamedBudget;
+        }
+        if (await AwaitQueryVector(queryVector, started, budget, ct).ConfigureAwait(false) is float[] vector)
         {
             var scored = ScoreVectors(db, transaction, scope, vector, ct);
             compared = scored.Count;

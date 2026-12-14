@@ -17,6 +17,9 @@ public sealed partial class ContentCatalog
     private const int MaxMeaningHits = 5, MeaningCandidates = 200;
     private const float MeaningMargin = 0.08f, MeaningFloor = 0.35f;
     private static readonly TimeSpan QueryBudget = TimeSpan.FromSeconds(1.5);
+    // Once word matches are on screen, meaning matches may arrive later: a CPU-only Ollama took about 4 s per batch
+    // while preparing documents and 1.3 s to load the model (measured on Windows, 2026-12-14).
+    private static readonly TimeSpan StreamedBudget = TimeSpan.FromSeconds(8), WordsGrace = TimeSpan.FromMilliseconds(250);
     private const string OllamaUnavailable = "Ollama에 연결할 수 없습니다. Ollama를 실행하면 AI 색인을 이어서 만듭니다.";
     private const string ModelMissing = "로컬 Ollama에서 모델을 찾을 수 없습니다.";
 
@@ -270,11 +273,12 @@ public sealed partial class ContentCatalog
         return task;
     }
 
-    private static async Task<float[]?> AwaitQueryVector(Task<float[]>? pending, DateTime started, CancellationToken ct)
+    private static async Task<float[]?> AwaitQueryVector(Task<float[]>? pending, DateTime started, TimeSpan budget,
+        CancellationToken ct)
     {
         if (pending == null)
             return null;
-        var remaining = QueryBudget - (DateTime.UtcNow - started);
+        var remaining = budget - (DateTime.UtcNow - started);
         if (remaining > TimeSpan.Zero)
             await Task.WhenAny(pending, Task.Delay(remaining, ct)).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();

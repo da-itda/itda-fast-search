@@ -34,6 +34,7 @@ class FakeOllama:
     def __init__(self):
         self.models = ["fake-embed:latest"]
         self.texts = 0
+        self.delay = 0.0  # seconds before answering, as when the model is loading or busy
         self.server = None
 
     def start(self, port):
@@ -69,6 +70,7 @@ class FakeOllama:
                         raw += self.rfile.read(size)
                         self.rfile.readline()
                 body = json.loads(raw)
+                time.sleep(owner.delay)
                 owner.texts += len(body["input"])
                 self.reply({"embeddings": [embed(text) for text in body["input"]]})
 
@@ -132,6 +134,27 @@ def main():
         ordered = list(search("회의록").items())
         assert ordered and ordered[0][0] == "주간 회의록.txt" and "Semantic" not in ordered[0][1], ordered
 
+        # A slow model: plain search answers with words alone; --stream sends words first, then adds meaning.
+        ollama.delay = 2.5
+        started = time.time()
+        slow = search("집 보증금 은행 내역")
+        assert "확인증.txt" not in slow and time.time() - started < 2.4, f"Without --stream a slow model is skipped: {slow}"
+        started = time.time()
+        stream = subprocess.Popen([str(engine), "catalog-search", str(db), str(config), "집 보증금 은행 내역", "fake-embed",
+                                   "--stream"], stdout=subprocess.PIPE, text=True, env=environment)
+        first = json.loads(stream.stdout.readline())
+        first_at = time.time() - started
+        lines = [first] + [json.loads(line) for line in stream.stdout if line.strip()]
+        assert stream.wait(timeout=30) == 0
+        names = [{Path(hit["path"]).name for hit in line["hits"]} for line in lines]
+        assert len(lines) == 2 and first_at < 1.5 and "확인증.txt" not in names[0] and "확인증.txt" in names[1], \
+            (first_at, names)
+        ollama.delay = 0
+        warm = subprocess.run([str(engine), "catalog-search", str(db), str(config), "집 보증금 은행 내역", "fake-embed",
+                               "--stream"], capture_output=True, text=True, env=environment, check=True).stdout.splitlines()
+        assert len(warm) == 1 and "확인증.txt" in {Path(hit["path"]).name for hit in json.loads(warm[0])["hits"]}, \
+            f"A quick model gives one complete list: {warm}"
+
         before = ollama.texts
         search("ㅈㅅ")
         assert ollama.texts == before, "Initials are not sent to the model."
@@ -176,7 +199,7 @@ def main():
         status = run("catalog-status")
         assert status["embedProblem"] and status["embedded"] < status["embeddable"], status
         print("PASS: whole-index meaning, words first, initials skipped, changed text re-embedded, "
-              "model mismatch ignored, model switch rebuilds, meaning group last and short, warm-up, "
+              "model mismatch ignored, model switch rebuilds, meaning group last and short, warm-up, streamed words first, "
               "Ollama down falls back to words")
 
 
