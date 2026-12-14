@@ -24,6 +24,7 @@ public sealed partial class ContentCatalog
     private const string OllamaUnavailable = "Ollama에 연결할 수 없습니다. Ollama를 실행하면 AI 색인을 이어서 만듭니다.";
     private const string ModelMissing = "로컬 Ollama에서 모델을 찾을 수 없습니다.";
     private const string BuiltInMissing = "앱 안 AI 모델을 아직 받지 않았습니다. 설정에서 받을 수 있습니다.";
+    private const string BuiltInUnsupported = "이 컴퓨터에서는 앱 안 AI 모델을 쓸 수 없습니다.";
 
     private const string VectorSchema = """
         CREATE TABLE IF NOT EXISTS vectors(
@@ -66,7 +67,7 @@ public sealed partial class ContentCatalog
                 {
                     if (!BuiltInModel.IsSupported || !BuiltInModel.IsInstalled)
                     {
-                        Set(db, "vector_problem", BuiltInMissing);
+                        Set(db, "vector_problem", BuiltInModel.IsSupported ? BuiltInMissing : BuiltInUnsupported);
                         return true;
                     }
                     selected = new LocalEmbeddingModel(BuiltInModel.Name, BuiltInModel.Digest);
