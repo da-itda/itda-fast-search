@@ -173,10 +173,35 @@ enum Catalog {
             .write(to: config, options: .atomic)
     }
 
+    /// Files macOS adds beside real ones: AppleDouble "._" files (USB drives, unzipped Mac archives) and Finder's .DS_Store.
+    private static let macExtras: [String: Any] = ["name": "Mac extras", "enabled": true, "patterns": ["._*", ".DS_Store"]]
+
+    /// Adds default name exclusions once. A default the user later removes is not added again.
+    private static func addDefaults(_ value: inout [String: Any]) -> Bool {
+        var applied = value["appliedDefaults"] as? [String] ?? []
+        guard !applied.contains("macExtras") else { return false }
+        var options = value["options"] as? [String: Any] ?? [:]
+        options["nameExclusions"] = (options["nameExclusions"] as? [[String: Any]] ?? []) + [macExtras]
+        value["options"] = options
+        applied.append("macExtras")
+        value["appliedDefaults"] = applied
+        return true
+    }
+
+    /// Brings settings saved by an earlier version up to the current defaults.
+    static func applyDefaults() throws {
+        guard FileManager.default.fileExists(atPath: config.path) else { return }
+        var value = try settings()
+        guard addDefaults(&value) else { return }
+        try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
+            .write(to: config, options: .atomic)
+    }
+
     /// Writes the editable settings over the saved file, keeping keys this app does not edit
     /// (restored folders, retry requests, name exclusions).
     private static func merged(_ scope: ScopeSettings) throws -> [String: Any] {
         var value = try settings()
+        _ = addDefaults(&value)
         value["roots"] = scope.roots
         value["extensions"] = scope.extensions
         value["excludeRoots"] = scope.excludeRoots

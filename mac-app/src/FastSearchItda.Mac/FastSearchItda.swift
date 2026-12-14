@@ -256,6 +256,8 @@ final class SearchModel: ObservableObject {
     func prepare() async {
         do { try await Catalog.adoptLegacy() }
         catch { watchError = error.localizedDescription }
+        do { try Catalog.applyDefaults() }
+        catch { watchError = error.localizedDescription }
         do {
             try reloadScope()
             guard !roots.isEmpty else { return }

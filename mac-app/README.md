@@ -6,7 +6,7 @@ Find local apps, folders, documents, and Obsidian notes. Search by name, date, o
 
 ## Use It on Your Mac
 
-Open **Fast Search Itda** from Applications or Spotlight. In Settings, choose your search folders, leave **Automatically refresh when files change** and **Show these folders in Spotlight** on, then select **Save & Refresh**. Use the lightning icon in the menu bar to check your folders, view indexing status, or open Settings. Enable **Open at Login** in Settings if you want the app to start each time you sign in.
+Open **Fast Search Itda** from Applications or Spotlight. In Settings, choose your search folders, leave **Automatically refresh when files change** and **Show these folders in Spotlight** on, then select **Save & Refresh**. Use the lightning icon in the menu bar to check your folders, view indexing status, or open Settings. Enable **Open at Login** in Settings if you want the app to start each time you sign in. Files macOS adds beside your own, such as `._` files from USB drives or unzipped Mac archives and `.DS_Store`, are left out of results.
 
 The Mac app includes the local search engine. Install it in Applications or your user Applications folder to use the same engine and index from the optional Raycast extension. [Raycast setup and launcher links](../raycast-extension/README.md)
 
