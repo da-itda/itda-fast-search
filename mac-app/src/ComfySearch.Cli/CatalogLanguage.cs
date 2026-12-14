@@ -29,6 +29,16 @@ internal static class CatalogLanguage
         ["Ollama에 연결할 수 없습니다. Ollama를 실행하면 AI 색인을 이어서 만듭니다."] =
             "Ollama is not running. The AI index continues when Ollama is running.",
         ["Ollama 연결 시간이 초과되었습니다."] = "The connection to Ollama timed out.",
+        ["앱 안 AI 모델을 아직 받지 않았습니다. 설정에서 받을 수 있습니다."] =
+            "The built-in AI model has not been downloaded. You can download it in Settings.",
+        ["이 컴퓨터에서는 앱 안 AI 모델을 쓸 수 없습니다."] = "The built-in AI model is not available on this computer.",
+        ["앱 안 AI 모델을 실행할 수 없습니다. 모델을 다시 받아 보세요."] = "The built-in AI model could not run. Try downloading it again.",
+        ["앱 안 AI 모델을 불러올 수 없습니다. 모델을 다시 받아 보세요."] =
+            "The built-in AI model could not be loaded. Try downloading it again.",
+        ["받은 모델 파일이 원본과 다릅니다. 다시 받아 주세요."] = "A downloaded model file does not match the original. Download it again.",
+        ["모델을 안전한 연결로 받을 수 없습니다."] = "The model could not be downloaded over a secure connection.",
+        ["모델을 받는 연결이 멈췄습니다. 다시 받으면 이어서 받습니다."] =
+            "The model download stalled. Downloading again continues where it stopped.",
         ["임베딩 모델의 벡터 길이가 일치하지 않습니다."] = "The embedding model returned inconsistent vector lengths.",
         ["임베딩 모델이 유효한 벡터를 반환하지 않았습니다."] = "The embedding model did not return a valid vector.",
         ["접근 권한이 없습니다."] = "Access denied.",

@@ -11,6 +11,9 @@ const string usage = """
     comfy-search catalog-index <database> <scope.json> [--report] [--model <name>]
     comfy-search catalog-embed <database> <scope.json> <model>
     comfy-search meaning-warm <model>
+    comfy-search model-status | model-download | model-remove
+      The built-in model (name: builtin:embeddinggemma-300m), under the Gemma Terms of Use.
+      Its folder is COMFY_SEARCH_MODEL_DIR when set. model-download prints bytes done to standard error.
     comfy-search catalog-adopt <database> <legacy-database>
     comfy-search catalog-status <database> <scope.json> [--details]
     comfy-search catalog-search <database> <scope.json> <query> [model [--stream]]
@@ -44,6 +47,23 @@ var ct = cancellation.Token;
 
 try
 {
+    switch (args)
+    {
+        case ["model-status"]:
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                Name = BuiltInModel.Name, Supported = BuiltInModel.IsSupported, Installed = BuiltInModel.IsInstalled, BuiltInModel.Folder, BuiltInModel.DownloadSize,
+                Terms = BuiltInModel.TermsPage, ProhibitedUse = BuiltInModel.ProhibitedUsePage
+            }, json));
+            return 0;
+        case ["model-download"]:
+            await BuiltInModel.DownloadAsync(new Progress<long>(done => Console.Error.WriteLine(done)), ct);
+            Console.WriteLine(JsonSerializer.Serialize(BuiltInModel.IsInstalled, json));
+            return 0;
+        case ["model-remove"]:
+            Console.WriteLine(JsonSerializer.Serialize(BuiltInModel.Remove(), json));
+            return 0;
+    }
     if (args is ["meaning-warm", var warmModel])
     {
         await MeaningSearch.WarmAsync(warmModel, ct);
@@ -242,7 +262,7 @@ static string AbsolutePath(string path) => Path.IsPathFullyQualified(path)
 
 static bool IsUserError(Exception error) => error is
     IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or JsonException or
-    HttpRequestException or Microsoft.Data.Sqlite.SqliteException;
+    HttpRequestException or Microsoft.Data.Sqlite.SqliteException or BuiltInModelException;
 
 async Task RespondAsync(SearchSession session, string line, CancellationToken ct)
 {

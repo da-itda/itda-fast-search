@@ -3,9 +3,15 @@ using System.Text.Json.Serialization;
 
 namespace ComfySearch.Core;
 
-public sealed record LocalEmbeddingModel(string Name, string Digest);
+public sealed record LocalEmbeddingModel(string Name, string Digest)
+{
+    public string Label => BuiltInModel.Is(Name) ? BuiltInModel.DisplayName : Name;
+}
 
 public sealed record MeaningResult(SearchResult Result, int DocumentsCompared);
+
+/// <summary>What a text is, for models that embed queries and documents with different task prefixes.</summary>
+public enum EmbedRole { Query, Document }
 
 public sealed class MeaningSearch
 {
@@ -38,7 +44,24 @@ public sealed class MeaningSearch
         _client = client ?? LocalClient;
     }
 
+    /// <summary>The built-in model when it was downloaded, then the embedding models in the local Ollama.</summary>
     public async Task<LocalEmbeddingModel[]> GetLocalModelsAsync(CancellationToken ct)
+    {
+        LocalEmbeddingModel[] builtIn = BuiltInModel.IsSupported && BuiltInModel.IsInstalled
+            ? [new(BuiltInModel.Name, BuiltInModel.Digest)] : [];
+        try
+        {
+            return [.. builtIn, .. await GetOllamaModelsAsync(ct).ConfigureAwait(false)];
+        }
+        catch (Exception error) when (builtIn.Length > 0 && !ct.IsCancellationRequested &&
+            error is HttpRequestException or System.Text.Json.JsonException)
+        {
+            return builtIn;
+        }
+    }
+
+    /// <summary>The embedding models in the local Ollama; throws when Ollama does not answer.</summary>
+    public async Task<LocalEmbeddingModel[]> GetOllamaModelsAsync(CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
@@ -80,13 +103,13 @@ public sealed class MeaningSearch
         await _cacheGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            string key = model.Name + "/" + model.Digest;
+            string key = model.Name + "/" + model.Digest + EmbeddingPrompts.Tag(model.Name);
             if (_modelKey != key || _vectors == null)
             {
                 _vectors = Load(key);
                 _modelKey = key;
             }
-            float[] queryVector = (await EmbedAsync(model.Name, [query], ct).ConfigureAwait(false))[0];
+            float[] queryVector = (await EmbedAsync(model.Name, [query], EmbedRole.Query, ct).ConfigureAwait(false))[0];
             var pending = candidates.Where(item =>
                 !_vectors.TryGetValue(item.Key, out var vector) || vector.Length != queryVector.Length).ToArray();
 
@@ -95,7 +118,7 @@ public sealed class MeaningSearch
             foreach (Candidate[] batch in pending.Chunk(8))
             {
                 string[] texts = batch.Select(item => Describe(item.File, item.Note)).ToArray();
-                float[][] vectors = await EmbedAsync(model.Name, texts, ct).ConfigureAwait(false);
+                float[][] vectors = await EmbedAsync(model.Name, texts, EmbedRole.Document, ct).ConfigureAwait(false);
                 for (int i = 0; i < batch.Length; i++)
                 {
                     if (vectors[i].Length != queryVector.Length)
@@ -125,29 +148,40 @@ public sealed class MeaningSearch
     }
 
     /// <summary>
-    /// Loads the model in Ollama ahead of a search, for example when a search window opens, so the first query
+    /// Loads the model (in Ollama, or the built-in one) ahead of a search, for example when a search window opens, so the first query
     /// after the model was unloaded still gets meaning results within the search's short wait.
     /// </summary>
     public static async Task WarmAsync(string model, CancellationToken ct)
     {
-        try { await new MeaningSearch("").EmbedAsync(model.Trim(), ["warm"], ct).ConfigureAwait(false); }
+        try { await new MeaningSearch("").EmbedAsync(model.Trim(), ["warm"], EmbedRole.Query, ct).ConfigureAwait(false); }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException or InvalidDataException
-            or System.Text.Json.JsonException or OperationCanceledException) { }
+            or System.Text.Json.JsonException or OperationCanceledException or BuiltInModelException) { }
     }
 
-    /// <summary>Returns one unit-length vector per input from the local Ollama model.</summary>
-    public async Task<float[][]> EmbedAsync(string model, string[] input, CancellationToken ct)
+    /// <summary>Returns one unit-length vector per input from the built-in model or the local Ollama model.</summary>
+    public async Task<float[][]> EmbedAsync(string model, string[] input, EmbedRole role, CancellationToken ct)
+    {
+        input = input.Select(text => role == EmbedRole.Query
+            ? EmbeddingPrompts.Query(model, text) : EmbeddingPrompts.Document(model, text)).ToArray();
+        float[][]? vectors;
+        if (BuiltInModel.Is(model))
+            vectors = await Task.Run(() => BuiltInModel.Embed(input, ct), ct).ConfigureAwait(false);
+        else
+            vectors = await EmbedWithOllamaAsync(model, input, ct).ConfigureAwait(false);
+        if (vectors == null || vectors.Length != input.Length || vectors.Any(vector =>
+                vector is not { Length: > 0 and <= MaxDimensions } || !Normalize(vector)))
+            throw new InvalidDataException("임베딩 모델이 유효한 벡터를 반환하지 않았습니다.");
+        return vectors;
+    }
+
+    private async Task<float[][]?> EmbedWithOllamaAsync(string model, string[] input, CancellationToken ct)
     {
         // Keep the model loaded between searches so typing does not wait for it to load again.
         using var response = await _client.PostAsJsonAsync("api/embed",
             new { model, input, truncate = true, keep_alive = "30m" }, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<EmbeddingResponse>(cancellationToken: ct).ConfigureAwait(false);
-        var vectors = body?.Embeddings;
-        if (vectors == null || vectors.Length != input.Length || vectors.Any(vector =>
-                vector is not { Length: > 0 and <= MaxDimensions } || !Normalize(vector)))
-            throw new InvalidDataException("임베딩 모델이 유효한 벡터를 반환하지 않았습니다.");
-        return vectors;
+        return body?.Embeddings;
     }
 
     private static bool Normalize(float[] vector)

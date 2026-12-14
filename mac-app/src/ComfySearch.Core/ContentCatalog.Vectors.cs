@@ -23,6 +23,7 @@ public sealed partial class ContentCatalog
     private static readonly TimeSpan StreamedBudget = TimeSpan.FromSeconds(8), WordsGrace = TimeSpan.FromMilliseconds(250);
     private const string OllamaUnavailable = "Ollama에 연결할 수 없습니다. Ollama를 실행하면 AI 색인을 이어서 만듭니다.";
     private const string ModelMissing = "로컬 Ollama에서 모델을 찾을 수 없습니다.";
+    private const string BuiltInMissing = "앱 안 AI 모델을 아직 받지 않았습니다. 설정에서 받을 수 있습니다.";
 
     private const string VectorSchema = """
         CREATE TABLE IF NOT EXISTS vectors(
@@ -36,7 +37,7 @@ public sealed partial class ContentCatalog
         """;
 
     /// <summary>
-    /// Embeds indexed text that has no vectors yet, newest files first, with the local Ollama model.
+    /// Embeds indexed text that has no vectors yet, newest files first, with the built-in model or a local Ollama model.
     /// Content indexing may run at the same time. Returns false when another process is already embedding.
     /// </summary>
     public async Task<bool> EmbedAsync(CatalogScope scope, string model, CancellationToken ct)
@@ -60,14 +61,23 @@ public sealed partial class ContentCatalog
             var meaning = new MeaningSearch(_path + ".meaning");
             try
             {
-                var selected = (await meaning.GetLocalModelsAsync(ct).ConfigureAwait(false)).FirstOrDefault(item =>
-                    SameModel(item.Name, model));
-                if (selected == null)
+                LocalEmbeddingModel? selected;
+                if (BuiltInModel.Is(model))
+                {
+                    if (!BuiltInModel.IsSupported || !BuiltInModel.IsInstalled)
+                    {
+                        Set(db, "vector_problem", BuiltInMissing);
+                        return true;
+                    }
+                    selected = new LocalEmbeddingModel(BuiltInModel.Name, BuiltInModel.Digest);
+                }
+                else if ((selected = (await meaning.GetLocalModelsAsync(ct).ConfigureAwait(false)).FirstOrDefault(item =>
+                    SameModel(item.Name, model))) == null)
                 {
                     Set(db, "vector_problem", $"{ModelMissing} ({model.Trim()})");
                     return true;
                 }
-                string key = selected.Name + "@" + selected.Digest;
+                string key = selected.Name + "@" + selected.Digest + EmbeddingPrompts.Tag(selected.Name);
                 using (var tx = db.BeginTransaction())
                 {
                     if (Get(db, "vector_model", tx) != key)
@@ -92,6 +102,11 @@ public sealed partial class ContentCatalog
                 error is HttpRequestException or JsonException or TaskCanceledException)
             {
                 Set(db, "vector_problem", OllamaUnavailable);
+                return true;
+            }
+            catch (BuiltInModelException error) when (!ct.IsCancellationRequested)
+            {
+                Set(db, "vector_problem", error.Message);
                 return true;
             }
             catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6)
@@ -130,12 +145,14 @@ public sealed partial class ContentCatalog
 
         var vectors = new float[pieces.Count][];
         var failed = new bool[files.Length];
-        for (int start = 0; start < pieces.Count; start += PiecesPerRequest)
+        // The built-in model groups pieces of similar length itself; given all of them it pads far less.
+        int perRequest = BuiltInModel.Is(model) ? Math.Max(1, pieces.Count) : PiecesPerRequest;
+        for (int start = 0; start < pieces.Count; start += perRequest)
         {
-            var part = pieces.Skip(start).Take(PiecesPerRequest).ToArray();
+            var part = pieces.Skip(start).Take(perRequest).ToArray();
             try
             {
-                var result = await meaning.EmbedAsync(model, part.Select(item => item.Text).ToArray(), ct).ConfigureAwait(false);
+                var result = await meaning.EmbedAsync(model, part.Select(item => item.Text).ToArray(), EmbedRole.Document, ct).ConfigureAwait(false);
                 for (int i = 0; i < part.Length; i++)
                     vectors[start + i] = result[i];
             }
@@ -264,11 +281,13 @@ public sealed partial class ContentCatalog
     {
         if (string.IsNullOrWhiteSpace(model) || MeaningQuery(question) is not string query || !HasVectors(db, tx))
             return null;
-        // Vectors from another model would compare meaninglessly.
-        if (Get(db, "vector_model", tx) is not string built || !SameModel(built[..Math.Max(0, built.LastIndexOf('@'))], model))
+        // Vectors from another model, or made with other task prefixes, would compare meaninglessly.
+        if (Get(db, "vector_model", tx) is not string built || !SameModel(built[..Math.Max(0, built.LastIndexOf('@'))], model) ||
+            built[(built.LastIndexOf('@') + 1)..] is var version && EmbeddingPrompts.Tag(model) is var tag &&
+            (tag.Length > 0 ? !version.EndsWith(tag, StringComparison.Ordinal) : version.Contains('#')))
             return null;
         var meaning = new MeaningSearch(_path + ".meaning");
-        var task = Task.Run(async () => (await meaning.EmbedAsync(model.Trim(), [query], CancellationToken.None))[0]);
+        var task = Task.Run(async () => (await meaning.EmbedAsync(model.Trim(), [query], EmbedRole.Query, CancellationToken.None))[0]);
         // A search that falls back to keywords never reads the failure.
         _ = task.ContinueWith(done => _ = done.Exception, TaskContinuationOptions.OnlyOnFaulted);
         return task;

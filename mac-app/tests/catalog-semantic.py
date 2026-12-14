@@ -4,6 +4,7 @@ import json
 import math
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -34,6 +35,7 @@ class FakeOllama:
     def __init__(self):
         self.models = ["fake-embed:latest"]
         self.texts = 0
+        self.inputs = []  # every text sent, with its task prefix
         self.delay = 0.0  # seconds before answering, as when the model is loading or busy
         self.server = None
 
@@ -72,6 +74,7 @@ class FakeOllama:
                 body = json.loads(raw)
                 time.sleep(owner.delay)
                 owner.texts += len(body["input"])
+                owner.inputs.extend(body["input"])
                 self.reply({"embeddings": [embed(text) for text in body["input"]]})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
@@ -100,6 +103,8 @@ def main():
         config = directory / "scope.json"
         db = directory / "catalog.sqlite"
         config.write_text(json.dumps({"roots": [str(root)], "extensions": [".md", ".txt"]}))
+        # The built-in model is never downloaded here.
+        environment["COMFY_SEARCH_MODEL_DIR"] = str(directory / "model")
 
         def run(command, *args):
             output = subprocess.check_output([str(engine), command, str(db), str(config), *args],
@@ -189,6 +194,31 @@ def main():
         subprocess.check_call([str(engine), "meaning-warm", "other-embed"], timeout=30, env=environment)
         assert ollama.texts == before + 1, "meaning-warm sends one small request"
 
+        # EmbeddingGemma needs task prefixes: document pieces and queries are marked differently.
+        ollama.models.append("embeddinggemma:latest")
+        ollama.inputs.clear()
+        assert run("catalog-embed", "embeddinggemma") is True
+        assert ollama.inputs and all(text.startswith("title: none | text: ") for text in ollama.inputs), ollama.inputs[:2]
+        ollama.inputs.clear()
+        def meaning(model):
+            return [name for name, sources in search("반려 고양이", model).items() if sources == ["Semantic"]]
+        assert meaning("embeddinggemma"), "Prefixed vectors give meaning matches."
+        assert ollama.inputs == ["task: search result | query: 반려 고양이"], ollama.inputs
+        # Vectors made before the prefixes are not compared with a prefixed query, and are built again.
+        with sqlite3.connect(db) as connection:
+            connection.execute("UPDATE meta SET value = replace(value, '#p1', '') WHERE key = 'vector_model'")
+        connection.close()
+        assert not meaning("embeddinggemma"), "Vectors without prefixes are ignored."
+        ollama.inputs.clear()
+        assert run("catalog-embed", "embeddinggemma") is True and ollama.inputs, "A prefix change builds the vectors again."
+        assert meaning("embeddinggemma")
+
+        # The built-in model that was not downloaded: the index says so, and the search answers by words.
+        assert subprocess.check_output([str(engine), "model-status"], text=True, env=environment).count('"installed":false') == 1
+        assert run("catalog-embed", "builtin:embeddinggemma-300m") is True
+        assert "받지 않았습니다" in run("catalog-status")["embedProblem"] or "not been downloaded" in run("catalog-status")["embedProblem"]
+        assert "주간 회의록.txt" in search("회의록", "builtin:embeddinggemma-300m")
+
         # Without Ollama the search still answers by words, and the index says why it is behind.
         ollama.stop()
         started = time.time()
@@ -200,7 +230,7 @@ def main():
         assert status["embedProblem"] and status["embedded"] < status["embeddable"], status
         print("PASS: whole-index meaning, words first, initials skipped, changed text re-embedded, "
               "model mismatch ignored, model switch rebuilds, meaning group last and short, warm-up, streamed words first, "
-              "Ollama down falls back to words")
+              "task prefixes and their rebuild, built-in model missing, Ollama down falls back to words")
 
 
 if __name__ == "__main__":
