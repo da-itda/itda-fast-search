@@ -18,7 +18,12 @@ While Fast Search Itda is running, changes in watched folders refresh the local 
 
 ## Search by Meaning
 
-To also find documents whose words differ from your search, install [Ollama](https://ollama.com/download/mac), run `ollama pull bge-m3`, and enter `bge-m3` under **AI Semantic Search** in Settings. After indexing, the app prepares each indexed document once in the background; the menu bar shows the progress. Searches in the app and in Raycast then list up to eight documents close in meaning under **Similar in Meaning**, after the word matches. A meaning search always finds the nearest documents, even when none is related, so this list is kept short and separate. Opening a search window loads the model in Ollama ahead of your first query. If the model is still loading or busy preparing documents, word matches appear right away and the files close in meaning are added when the model answers. Without Ollama, word search works as before.
+AI semantic search is off unless you turn it on. To also find documents whose words differ from your search, open Settings → **AI Search** and choose one of these:
+
+- **Built-in model (EmbeddingGemma)**: agree to the Gemma Terms of Use and download the model (about 300 MB). It runs inside the app, without Ollama, on Macs with Apple silicon. Gemma is provided under and subject to the Gemma Terms of Use found at https://ai.google.dev/gemma/terms.
+- **Ollama model**: install [Ollama](https://ollama.com/download/mac), run `ollama pull embeddinggemma` (or `bge-m3`), and enter the model name.
+
+After indexing, the app prepares each indexed document once in the background, and the menu bar shows the progress. Searches in the app and in Raycast then list up to eight documents close in meaning under **Similar in Meaning**, after the word matches. A meaning search always finds the nearest documents, even when none is related, so this list is kept short and separate. If the model is still loading or busy preparing documents, word matches appear right away, and the files close in meaning are added when the model answers. With AI semantic search off, word search works as before.
 
 ## Build Locally
 

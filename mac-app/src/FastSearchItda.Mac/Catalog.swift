@@ -65,6 +65,17 @@ struct IndexStatus: Decodable, Sendable {
     let embedProblem: String?
 }
 
+/// The AI model that runs inside the engine (EmbeddingGemma), as `comfy-search model-status` reports it.
+struct BuiltInModelStatus: Decodable, Sendable {
+    let name: String
+    /// False on Intel Macs, which have no ONNX Runtime library.
+    let supported: Bool
+    let installed: Bool
+    let downloadSize: Int64
+    let terms: String
+    let prohibitedUse: String
+}
+
 struct SpotlightDocument: Codable, Sendable {
     let path: String
     let name: String
@@ -220,7 +231,37 @@ enum Catalog {
 
     static var preferences: URL { directory.appendingPathComponent("preferences.json") }
 
-    /// The Ollama model the Raycast extension uses for AI semantic search; empty turns it off.
+    /// The model name that selects the built-in model instead of an Ollama model.
+    static let builtInModelName = "builtin:embeddinggemma-300m"
+    /// Where the built-in model is kept; the Raycast extension passes the same folder to the engine.
+    static let builtInModelFolder = appSupport.appendingPathComponent("models/embeddinggemma-300m-q8")
+
+    static func builtInModelStatus() async throws -> BuiltInModelStatus {
+        try JSONDecoder().decode(BuiltInModelStatus.self, from: await execute(["model-status"]))
+    }
+
+    /// Downloads the built-in model (resumed and checked by the engine); `progress` receives the bytes done.
+    static func downloadBuiltInModel(progress: @escaping @Sendable (Int64) -> Void) async throws {
+        try FileManager.default.createDirectory(at: builtInModelFolder.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let job = EngineJob(engine: engineURL, arguments: ["model-download"]) { line in
+            guard let done = Int64(String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespaces)) else { return false }
+            progress(done)
+            return true
+        }
+        _ = try await withTaskCancellationHandler {
+            try await Task.detached { try job.run() }.value
+        } onCancel: {
+            job.cancel()
+        }
+    }
+
+    static func removeBuiltInModel() async throws {
+        _ = try await execute(["model-remove"])
+    }
+
+    /// The model used for AI semantic search, by this app and the Raycast extension: an Ollama model name,
+    /// or `builtInModelName`. Empty turns it off.
     static func embeddingModel() -> String {
         guard let bytes = try? Data(contentsOf: preferences),
               let value = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { return "" }
@@ -296,7 +337,8 @@ enum Catalog {
     /// Loads the AI model in Ollama while the user types, so the first query still gets meaning results.
     static func warmMeaning() {
         let model = embeddingModel()
-        guard !model.isEmpty else { return }
+        // The built-in model lives in the engine process, which ends after the warm-up, so there is nothing to keep.
+        guard !model.isEmpty, model != builtInModelName else { return }
         Task.detached(priority: .utility) { _ = try? await execute(["meaning-warm", model]) }
     }
 
@@ -353,13 +395,17 @@ struct CatalogError: LocalizedError {
 private final class EngineJob: @unchecked Sendable {
     private let executable: URL
     private let arguments: [String]
+    /// When set, standard error is read on its own, one line at a time; lines it does not take count as error text.
+    private let errorLine: (@Sendable (Data) -> Bool)?
+    private var errorText = Data()
     private let lock = NSLock()
     private var active: Process?
     private var cancelled = false
 
-    init(engine: URL, arguments: [String]) {
+    init(engine: URL, arguments: [String], errorLine: (@Sendable (Data) -> Bool)? = nil) {
         self.executable = engine
         self.arguments = arguments
+        self.errorLine = errorLine
     }
 
     func cancel() {
@@ -382,10 +428,26 @@ private final class EngineJob: @unchecked Sendable {
         }
         var environment = ProcessInfo.processInfo.environment
         environment["FAST_SEARCH_ITDA_LANGUAGE"] = "en-US"
+        environment["COMFY_SEARCH_MODEL_DIR"] = Catalog.builtInModelFolder.path
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
-        process.standardError = output
+        let errors = Pipe()
+        if let errorLine {
+            var pending = Data()
+            errors.fileHandleForReading.readabilityHandler = { handle in
+                pending.append(handle.availableData)
+                while let end = pending.firstIndex(of: UInt8(ascii: "\n")) {
+                    let text = pending[pending.startIndex..<end]
+                    if !errorLine(text) { self.lock.withLock { self.errorText.append(text + [UInt8(ascii: "\n")]) } }
+                    pending.removeSubrange(pending.startIndex...end)
+                }
+            }
+            process.standardError = errors
+        } else {
+            process.standardError = output
+        }
+        defer { errors.fileHandleForReading.readabilityHandler = nil }
 
         try lock.withLock {
             guard !cancelled else { throw CancellationError() }
@@ -415,7 +477,16 @@ private final class EngineJob: @unchecked Sendable {
             if cancelled { throw CancellationError() }
         }
         if process.terminationStatus != 0 {
-            let detail = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let errorLine {
+                // What the reader had not reached yet when the engine exited.
+                errors.fileHandleForReading.readabilityHandler = nil
+                let rest = errors.fileHandleForReading.readDataToEndOfFile()
+                for text in rest.split(separator: UInt8(ascii: "\n")) where !errorLine(Data(text)) {
+                    lock.withLock { errorText.append(Data(text) + [UInt8(ascii: "\n")]) }
+                }
+            }
+            let detail = String(decoding: bytes + lock.withLock { errorText }, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             throw CatalogError(message: detail.isEmpty ? "The search engine could not finish the request." : detail)
         }
         return bytes

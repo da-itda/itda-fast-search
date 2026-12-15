@@ -67,7 +67,12 @@ const run = promisify(execFile);
 const support = join(homedir(), "Library", "Application Support");
 const current = join(support, "Fast Search Itda", "document-catalog");
 const legacy = join(support, "com.raycast.macos", "extensions", "comfy-search", "document-catalog");
-const engineEnvironment = { ...process.env, FAST_SEARCH_ITDA_LANGUAGE: "en-US" };
+/** The model name of the AI model that runs inside the engine; the Mac app downloads it into `models`. */
+export const builtInModel = "builtin:embeddinggemma-300m";
+const engineEnvironment = {
+  ...process.env, FAST_SEARCH_ITDA_LANGUAGE: "en-US",
+  COMFY_SEARCH_MODEL_DIR: join(support, "Fast Search Itda", "models", "embeddinggemma-300m-q8"),
+};
 
 function paths() {
   const directory = !existsSync(join(current, "scope.json")) && existsSync(join(legacy, "scope.json")) ? legacy : current;
@@ -199,6 +204,8 @@ export class SearchEngine {
 
   /** Loads the AI model in Ollama while the user types, so the first query still gets meaning results. */
   warm(model: string) {
+    // The built-in model lives in the engine process, which ends after the warm-up, so there is nothing to keep.
+    if (model === builtInModel) return;
     run(this.executable, ["meaning-warm", model], { env: engineEnvironment }).catch(() => undefined);
   }
 
