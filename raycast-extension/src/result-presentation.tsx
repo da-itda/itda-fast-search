@@ -5,7 +5,7 @@ import { isOnlineOnly, type Hit } from "./search-engine";
 
 const matchLabels: Record<string, string> = {
   Name: "File name", Title: "Title", Folder: "Folder path", Alias: "Alias or tag", Body: "Content",
-  Near: "Similar spelling", Link: "Note link", Synonym: "Synonym", Semantic: "Similar meaning",
+  Near: "Similar spelling", Link: "Note link", Synonym: "Synonym",
 };
 
 const palette = {

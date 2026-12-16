@@ -187,7 +187,6 @@ final class SearchAppDelegate: NSObject, NSApplicationDelegate {
             created.center()
             window = created
         }
-        Catalog.warmMeaning()
         window?.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate()
     }
@@ -238,8 +237,6 @@ final class SearchModel: ObservableObject {
     @Published private(set) var watching = UserDefaults.standard.bool(forKey: "watchSearchFolders")
     var hasSavedSettings: Bool { UserDefaults.standard.object(forKey: "watchSearchFolders") != nil }
     @Published private(set) var refreshing = false
-    @Published private(set) var embedding = false
-    private var embedTask: Task<Void, Never>?
     @Published private(set) var lastRefresh = UserDefaults.standard.object(forKey: "lastIndexRefresh") as? Date
     @Published private(set) var watchError: String?
     @Published var error: String?
@@ -254,6 +251,7 @@ final class SearchModel: ObservableObject {
     }
 
     func prepare() async {
+        Catalog.removeAIData()
         do { try await Catalog.adoptLegacy() }
         catch { watchError = error.localizedDescription }
         do { try Catalog.applyDefaults() }
@@ -297,34 +295,7 @@ final class SearchModel: ObservableObject {
         refreshQueue.request(immediate: true)
     }
 
-    /// Builds meaning vectors in the background when an AI model is set. Search works meanwhile.
-    func startEmbedding() {
-        embedTask?.cancel()
-        let name = Catalog.embeddingModel()
-        guard !name.isEmpty, !roots.isEmpty else { return }
-        embedTask = Task {
-            embedding = true
-            let poll = Task {
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(2))
-                    if let snapshot = try? await Catalog.status(), !Task.isCancelled { index = snapshot }
-                }
-            }
-            defer { poll.cancel(); embedding = false }
-            _ = try? await Catalog.embed(name)
-            guard !Task.isCancelled else { return }
-            if let snapshot = try? await Catalog.status() { index = snapshot }
-            search(clear: false)
-        }
-    }
-
-    func embeddingModelChanged() {
-        search(clear: false)
-        startEmbedding()
-    }
-
     func stop() {
-        embedTask?.cancel()
         monitor.stop()
         refreshQueue.stop()
         statusTask?.cancel()
@@ -366,8 +337,6 @@ final class SearchModel: ObservableObject {
         }
         // Give a publishing pass a stable catalog generation before advancing the writer.
         guard !spotlight.busy else { return false }
-        // Content comes first; meaning vectors resume after the refresh.
-        embedTask?.cancel()
         refreshing = true
         pollStatus()
         defer { refreshing = false }
@@ -380,7 +349,6 @@ final class SearchModel: ObservableObject {
                 UserDefaults.standard.set(lastRefresh, forKey: "lastIndexRefresh")
                 spotlight.syncIfNeeded(after: snapshot)
             }
-            if didScan && snapshot.phase == "ready" { startEmbedding() }
             search(clear: false)
             return didScan
         } catch is CancellationError {
@@ -488,9 +456,8 @@ struct SearchWindow: View {
     @State private var showSpotlight = false
     @AppStorage("showRelatedFiles") private var showRelated = true
 
-    // Files found only by meaning are listed last, as their own section.
     private let sections = [("application", "Apps"), ("folder", "Folders"),
-                            ("document", "Documents"), ("other", "Other"), ("meaning", "Similar in Meaning")]
+                            ("document", "Documents"), ("other", "Other")]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -525,7 +492,7 @@ struct SearchWindow: View {
                 HStack(spacing: 0) {
                 List(selection: $model.selected) {
                     ForEach(sections, id: \.0) { kind, title in
-                        let matches = model.hits.filter { ($0.sources == ["Semantic"] ? "meaning" : $0.kind) == kind }
+                        let matches = model.hits.filter { $0.kind == kind }
                         if !matches.isEmpty {
                             Section(title) {
                                 ForEach(matches) { hit in

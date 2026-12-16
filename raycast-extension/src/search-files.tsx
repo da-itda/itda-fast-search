@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RelatedView } from "./related-files";
 import { ResultDetail, resultCloudIcon, resultFileType, resultLocation, resultTooltip } from "./result-presentation";
-import { isOnlineOnly, loadPreferences, loadScope, resolveEngine, saveScope, settingsLink, SearchEngine, type Scope, type HitKind, type IndexStatus, type Result } from "./search-engine";
+import { isOnlineOnly, loadScope, resolveEngine, saveScope, settingsLink, SearchEngine, type Scope, type HitKind, type IndexStatus, type Result } from "./search-engine";
 
 const number = new Intl.NumberFormat("en-US");
 const resultGroups: { kind: HitKind; title: string }[] = [
@@ -54,7 +54,6 @@ export default function SearchFiles({ fallbackText = "" }: { fallbackText?: stri
 const appDownload = "https://github.com/da-itda/itda-fast-search/releases";
 
 function SearchView({ executable, fallbackText }: { executable: string; fallbackText: string }) {
-  const [model, setModel] = useState<string>();
   const client = useMemo(() => new SearchEngine(executable), [executable]);
   const [scope, setScope] = useState<Scope>();
   const [scopeError, setScopeError] = useState<string>();
@@ -67,17 +66,10 @@ function SearchView({ executable, fallbackText }: { executable: string; fallback
   const [statusError, setStatusError] = useState<string>();
   const [state, setState] = useState<{ key: string; result?: Result; error?: string }>();
   const query = text.trim();
-  // With an AI model set, every search also lists files close in meaning after the word matches.
-  const selectedModel = model || undefined;
-  const key = JSON.stringify([query, selectedModel, run]);
+  const key = JSON.stringify([query, run]);
 
   useEffect(() => {
     let active = true;
-    loadPreferences().then((value) => {
-      const chosen = value.embeddingModel?.trim() || undefined;
-      if (chosen) client.warm(chosen);
-      if (active) setModel(chosen);
-    });
     loadScope().then(
       (value) => { if (active) setScope(value); },
       (error: Error) => { if (active) setScopeError(error.message); },
@@ -124,13 +116,11 @@ function SearchView({ executable, fallbackText }: { executable: string; fallback
     let lastRevision: string | undefined;
     async function searchLatest() {
       const snapshot = latestStatus.current;
-      const revision = selectedModel && snapshot?.phase !== "ready" ? "building" : snapshot?.revision ?? "";
+      const revision = snapshot?.revision ?? "";
       if (revision !== lastRevision) {
         lastRevision = revision;
         try {
-          const result = await client.search(query, selectedModel, controller.signal, (early) => {
-            if (!controller.signal.aborted) setState({ key, result: early });
-          });
+          const result = await client.search(query, controller.signal);
           if (!controller.signal.aborted) setState({ key, result });
         } catch (error) {
           if (!controller.signal.aborted) setState({ key, error: (error as Error).message });
@@ -140,7 +130,7 @@ function SearchView({ executable, fallbackText }: { executable: string; fallback
     }
     timer = setTimeout(searchLatest, 180);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [client, scope, query, selectedModel, key]);
+  }, [client, scope, query, key]);
 
   async function applyScope(next: Scope) {
     await saveScope(next, scope);
@@ -179,14 +169,10 @@ function SearchView({ executable, fallbackText }: { executable: string; fallback
 
   const current = query && state?.key === key ? state : undefined;
   const result = current?.result;
-  const meaningOnly = (hit: Result["hits"][number]) => hit.sources.length === 1 && hit.sources[0] === "Semantic";
-  const sections = !result ? [] : [
-    ...resultGroups.map(({ kind, title }) => ({
-      title,
-      hits: result.hits.filter((hit) => !meaningOnly(hit) && (hit.kind ?? "other") === kind),
-    })),
-    { title: "Similar in Meaning", hits: result.hits.filter(meaningOnly) },
-  ].filter(({ hits }) => hits.length > 0);
+  const sections = !result ? [] : resultGroups.map(({ kind, title }) => ({
+    title,
+    hits: result.hits.filter((hit) => (hit.kind ?? "other") === kind),
+  })).filter(({ hits }) => hits.length > 0);
   const waiting = Boolean(query && !current);
   const building = !status || ["waiting", "discovering", "indexing"].includes(status.phase);
   const problems = (status?.failed ?? 0) + (status?.foldersFailed ?? 0);

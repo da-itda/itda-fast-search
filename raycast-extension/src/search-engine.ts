@@ -67,12 +67,7 @@ const run = promisify(execFile);
 const support = join(homedir(), "Library", "Application Support");
 const current = join(support, "Fast Search Itda", "document-catalog");
 const legacy = join(support, "com.raycast.macos", "extensions", "comfy-search", "document-catalog");
-/** The model name of the AI model that runs inside the engine; the Mac app downloads it into `models`. */
-export const builtInModel = "builtin:embeddinggemma-300m";
-const engineEnvironment = {
-  ...process.env, FAST_SEARCH_ITDA_LANGUAGE: "en-US",
-  COMFY_SEARCH_MODEL_DIR: join(support, "Fast Search Itda", "models", "embeddinggemma-300m-q8"),
-};
+const engineEnvironment = { ...process.env, FAST_SEARCH_ITDA_LANGUAGE: "en-US" };
 
 function paths() {
   const directory = !existsSync(join(current, "scope.json")) && existsSync(join(legacy, "scope.json")) ? legacy : current;
@@ -100,15 +95,6 @@ export async function loadScope(configuration = paths().configuration): Promise<
   }
 }
 
-/** Settings the Mac app keeps for the extension, such as the AI semantic search model. */
-export async function loadPreferences(): Promise<{ embeddingModel?: string }> {
-  try {
-    return JSON.parse(await readFile(join(paths().directory, "preferences.json"), "utf8"));
-  } catch {
-    return {};
-  }
-}
-
 export const settingsLink = "fast-search-itda://settings";
 
 export async function saveScope(scope: Scope, expected?: Scope) {
@@ -132,9 +118,7 @@ export class SearchEngine {
   async start(onFailure: (error: Error) => void) {
     const { directory, configuration, database, log } = paths();
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    // With an AI model set, the same process prepares meaning vectors after the content.
-    const model = (await loadPreferences()).embeddingModel?.trim();
-    const args = ["-n", "8", this.executable, "catalog-index", database, configuration, ...(model ? ["--model", model] : [])];
+    const args = ["-n", "8", this.executable, "catalog-index", database, configuration];
     const output = openSync(log, "a", 0o600);
     let child;
     try {
@@ -163,50 +147,8 @@ export class SearchEngine {
     return this.request<IndexStatus>("catalog-status", details ? ["--details"] : [], signal);
   }
 
-  /**
-   * With an AI model, word matches may arrive first (the model is loading or busy preparing documents);
-   * `early` shows them, and the returned promise gives the full list with files close in meaning.
-   */
-  search(query: string, model?: string, signal?: AbortSignal, early?: (result: Result) => void) {
-    if (!model) return this.request<Result>("catalog-search", [query], signal);
-    const { database, configuration } = paths();
-    return new Promise<Result>((resolve, reject) => {
-      const child = spawn(this.executable, ["catalog-search", database, configuration, query, model, "--stream"],
-        { env: engineEnvironment, signal, stdio: ["ignore", "pipe", "pipe"] });
-      let pending = "";
-      let errors = "";
-      let last: Result | undefined;
-      const take = (line: string) => {
-        if (!line.trim()) return;
-        last = JSON.parse(line) as Result;
-        early?.(last);
-      };
-      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-        pending += chunk;
-        for (let end = pending.indexOf("\n"); end >= 0; end = pending.indexOf("\n")) {
-          take(pending.slice(0, end));
-          pending = pending.slice(end + 1);
-        }
-      });
-      child.stderr.setEncoding("utf8").on("data", (chunk: string) => { errors += chunk; });
-      child.on("error", reject);
-      child.on("close", (code) => {
-        try {
-          take(pending);
-          if (code === 0 && last) resolve(last);
-          else reject(new Error(errors.trim() || "The search engine could not finish the request."));
-        } catch (error) {
-          reject(error as Error);
-        }
-      });
-    });
-  }
-
-  /** Loads the AI model in Ollama while the user types, so the first query still gets meaning results. */
-  warm(model: string) {
-    // The built-in model lives in the engine process, which ends after the warm-up, so there is nothing to keep.
-    if (model === builtInModel) return;
-    run(this.executable, ["meaning-warm", model], { env: engineEnvironment }).catch(() => undefined);
+  search(query: string, signal?: AbortSignal) {
+    return this.request<Result>("catalog-search", [query], signal);
   }
 
   related(path: string, signal?: AbortSignal) {

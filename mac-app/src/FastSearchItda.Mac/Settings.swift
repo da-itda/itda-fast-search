@@ -7,14 +7,6 @@ struct MenuBarSettings: View {
     @ObservedObject var model: SearchModel
     @State private var draft = ScopeSettings()
     @State private var original = ScopeSettings()
-    @State private var meaning = Meaning.off
-    @State private var ollamaModel = ""
-    @State private var originalModel = ""
-    @State private var builtIn: BuiltInModelStatus?
-    @State private var agreed = false
-    @State private var downloaded: Int64?
-    @State private var download: Task<Void, Never>?
-    @State private var confirmRemove = false
     @State private var tab = Tab.general
     @State private var watching = true
     @State private var includeInSpotlight = true
@@ -25,8 +17,7 @@ struct MenuBarSettings: View {
     @State private var saved = false
     @State private var problem: String?
 
-    private enum Tab { case general, content, advanced, ai }
-    private enum Meaning { case off, builtIn, ollama }
+    private enum Tab { case general, content, advanced }
 
     private static let documentTypes = [(".pdf", "PDF"), (".docx", "Word")]
     private static let textTypes = [(".md", "Markdown"), (".markdown", "Markdown"), (".txt", "Plain text")]
@@ -41,7 +32,6 @@ struct MenuBarSettings: View {
                 general.tabItem { Label("General", systemImage: "gearshape") }.tag(Tab.general)
                 content.tabItem { Label("Content", systemImage: "doc.text.magnifyingglass") }.tag(Tab.content)
                 advanced.tabItem { Label("Advanced", systemImage: "slider.horizontal.3") }.tag(Tab.advanced)
-                ai.tabItem { Label("AI Search", systemImage: "sparkles") }.tag(Tab.ai)
             }
             .padding([.horizontal, .top], 14)
             Divider()
@@ -57,13 +47,6 @@ struct MenuBarSettings: View {
             if draft.roots == previous && draft == original { load() }
         }
         .onChange(of: draft) { _, _ in estimate = nil; saved = false; problem = nil }
-        .onChange(of: selectedModel) { _, _ in saved = false; problem = nil }
-        .task { builtIn = try? await Catalog.builtInModelStatus() }
-        .confirmationDialog("Remove the built-in model?", isPresented: $confirmRemove) {
-            Button("Remove", role: .destructive, action: removeBuiltIn)
-        } message: {
-            Text("AI semantic search stops using it. You can download it again later.")
-        }
         .sheet(isPresented: $showSpotlight) {
             SpotlightSettings(spotlight: model.spotlight, searchFolders: model.roots)
         }
@@ -217,125 +200,6 @@ struct MenuBarSettings: View {
         .formStyle(.grouped)
     }
 
-    // MARK: AI Search
-
-    /// The model name saved for this app and the Raycast extension; empty turns AI semantic search off.
-    private var selectedModel: String {
-        switch meaning {
-        case .off: return ""
-        case .builtIn: return Catalog.builtInModelName
-        case .ollama: return ollamaModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-    }
-
-    private var ai: some View {
-        Form {
-            Section {
-                Picker("Search by meaning", selection: $meaning) {
-                    Text("Off").tag(Meaning.off)
-                    if builtIn?.supported != false || meaning == .builtIn {
-                        Text("Built-in model (EmbeddingGemma)").tag(Meaning.builtIn)
-                    }
-                    Text("Ollama model").tag(Meaning.ollama)
-                }
-                if meaning == .ollama {
-                    TextField("Ollama model", text: $ollamaModel, prompt: Text("embeddinggemma"))
-                }
-            } header: {
-                Text("AI Semantic Search")
-            } footer: {
-                Text(meaning == .ollama
-                     ? "Uses an embedding model in Ollama running on this Mac, such as embeddinggemma or bge-m3."
-                     : "Also lists documents close in meaning, after the word matches. Documents are prepared in the "
-                        + "background after indexing, and search works meanwhile. Nothing leaves this Mac.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-
-            if meaning == .builtIn {
-                builtInSection
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    @ViewBuilder private var builtInSection: some View {
-        Section {
-            if let builtIn {
-                if !builtIn.supported {
-                    Text("The built-in model needs a Mac with Apple silicon. Choose an Ollama model instead.")
-                        .foregroundStyle(.secondary)
-                } else if builtIn.installed {
-                    HStack {
-                        Label("Downloaded", systemImage: "checkmark.circle.fill")
-                        Text(Self.size(builtIn.downloadSize)).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Remove…") { confirmRemove = true }
-                    }
-                } else if let downloaded {
-                    ProgressView(value: Double(downloaded), total: Double(max(builtIn.downloadSize, 1))) {
-                        Text("Downloading \(Self.size(downloaded)) of \(Self.size(builtIn.downloadSize))…")
-                    }
-                    Button("Cancel") { download?.cancel() }
-                } else {
-                    Text("EmbeddingGemma runs on this Mac without Ollama. It is made by Google and is "
-                         + "\(Self.size(builtIn.downloadSize)) to download.")
-                    HStack(spacing: 16) {
-                        if let terms = URL(string: builtIn.terms) { Link("Gemma Terms of Use", destination: terms) }
-                        if let policy = URL(string: builtIn.prohibitedUse) { Link("Prohibited Use Policy", destination: policy) }
-                    }
-                    Toggle("I agree to the Gemma Terms of Use and its Prohibited Use Policy", isOn: $agreed)
-                    Button("Download") { startDownload(builtIn) }.disabled(!agreed)
-                }
-            } else {
-                ProgressView().controlSize(.small)
-            }
-        } header: {
-            Text("Built-in Model")
-        } footer: {
-            Text("Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private static func size(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-
-    private func startDownload(_ status: BuiltInModelStatus) {
-        downloaded = 0
-        problem = nil
-        download = Task {
-            defer { downloaded = nil; download = nil }
-            do {
-                try await Catalog.downloadBuiltInModel { done in
-                    Task { @MainActor in if downloaded != nil { downloaded = done } }
-                }
-                builtIn = try await Catalog.builtInModelStatus()
-                if builtIn?.installed == true { problem = nil; saved = false }
-            } catch is CancellationError {
-            } catch {
-                problem = error.localizedDescription
-            }
-        }
-    }
-
-    private func removeBuiltIn() {
-        Task {
-            do {
-                try await Catalog.removeBuiltInModel()
-                builtIn = try await Catalog.builtInModelStatus()
-                if originalModel == Catalog.builtInModelName {
-                    try Catalog.saveEmbeddingModel("")
-                    originalModel = ""
-                    meaning = .off
-                    model.embeddingModelChanged()
-                }
-            } catch {
-                problem = error.localizedDescription
-            }
-        }
-    }
-
     // MARK: Footer
 
     private var footer: some View {
@@ -405,10 +269,6 @@ struct MenuBarSettings: View {
             draft = try Catalog.scopeSettings()
             original = draft
         } catch { model.error = error.localizedDescription }
-        let name = Catalog.embeddingModel()
-        meaning = name.isEmpty ? .off : name == Catalog.builtInModelName ? .builtIn : .ollama
-        if meaning == .ollama { ollamaModel = name }
-        originalModel = name
     }
 
     private func validate() -> String? {
@@ -427,22 +287,6 @@ struct MenuBarSettings: View {
 
     private func save() {
         if let message = validate() { problem = message; return }
-        if meaning == .builtIn && builtIn?.installed != true {
-            tab = .ai
-            problem = "Download the built-in model first, or choose another AI search option."
-            return
-        }
-        if meaning == .ollama && selectedModel.isEmpty {
-            tab = .ai
-            problem = "Enter an Ollama model name, or turn AI semantic search off."
-            return
-        }
-        if selectedModel != originalModel {
-            do { try Catalog.saveEmbeddingModel(selectedModel) }
-            catch { model.error = error.localizedDescription; return }
-            originalModel = selectedModel
-            model.embeddingModelChanged()
-        }
         if draft == original && watching == model.watching && !(model.spotlight.folders.isEmpty && includeInSpotlight) {
             saved = true
             return
