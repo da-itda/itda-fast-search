@@ -33,8 +33,7 @@ public sealed record CatalogEstimate(long Files, CatalogIssue[] Excluded, Catalo
 
 public sealed record CatalogIssue(string Path, string Reason, bool Folder, string Kind = "problem");
 public sealed record CatalogStatus(string Phase, long Total, long Indexed, long Pending, long Failed, long FoldersFailed,
-    string Revision, string? Error = null, CatalogIssue[]? Issues = null, string? Current = null, long Cloud = 0, long Empty = 0, long MetadataOnly = 0, long Excluded = 0, long Limited = 0,
-    long Embedded = 0, long Embeddable = 0, string? EmbedProblem = null)
+    string Revision, string? Error = null, CatalogIssue[]? Issues = null, string? Current = null, long Cloud = 0, long Empty = 0, long MetadataOnly = 0, long Excluded = 0, long Limited = 0)
 {
     public static CatalogStatus Waiting { get; } = new("waiting", 0, 0, 0, 0, 0, "");
 }
@@ -642,26 +641,10 @@ public sealed partial class ContentCatalog(string path)
         long excluded = Convert.ToInt64(Scalar(db, "SELECT count(*) FROM folder_issues WHERE kind = 'excluded'", tx));
         string? error = Get(db, "error", tx);
         string phase = error is { Length: > 0 } ? "error" : Get(db, "phase", tx) ?? "waiting";
-        long embedded = 0, embeddable = 0;
-        string? embedProblem = null;
-        if (HasVectors(db, tx) && Get(db, "vector_model", tx) is { Length: > 0 })
-        {
-            using var vectors = Command(db, """
-                SELECT count(CASE WHEN EXISTS (SELECT 1 FROM vectors v WHERE v.file_id = f.id) THEN 1 END), count(*)
-                FROM files f WHERE f.state IN (1,2,6) AND EXISTS (SELECT 1 FROM chunks c WHERE c.file_id = f.id) AND
-                """ + ScopeFilter(scope, "f."), tx);
-            BindScope(vectors, scope);
-            using var counts = vectors.ExecuteReader();
-            counts.Read();
-            embedded = counts.GetInt64(0);
-            embeddable = counts.GetInt64(1);
-            embedProblem = Get(db, "vector_problem", tx) is { Length: > 0 } problem ? problem : null;
-        }
         return new CatalogStatus(phase, total, indexed, pending, failed, folders,
             $"{Get(db, "scan", tx)}/{phase}/{total}/{indexed}/{failed}/{folders}/{cloud}/{empty}", error,
             details ? Issues(db, scope, tx, hasKind) : null,
-            phase == "indexing" ? Get(db, "current", tx) : null, cloud, empty, metadataOnly, excluded, limited,
-            embedded, embeddable, embedProblem);
+            phase == "indexing" ? Get(db, "current", tx) : null, cloud, empty, metadataOnly, excluded, limited);
     }
 
     private static CatalogIssue[] Issues(SqliteConnection db, CatalogScope scope, SqliteTransaction tx, bool hasKind)
@@ -680,22 +663,16 @@ public sealed partial class ContentCatalog(string path)
         return [.. issues];
     }
 
-    public Task<MeaningResult> SearchAsync(CatalogScope scope, string query, string? model, CancellationToken ct,
-        Action<MeaningResult>? words = null) =>
-        SearchAsync(scope, SearchQuestion.Parse(query, DateTimeOffset.Now), SearchView.Default, 30, model, ct, words);
+    public SearchResult Search(CatalogScope scope, string query, CancellationToken ct) =>
+        Search(scope, SearchQuestion.Parse(query, DateTimeOffset.Now), SearchView.Default, 30, ct);
 
-    /// <param name="words">
-    /// When given, word matches are handed over as soon as they are ready if the model is slow to answer (loading,
-    /// or busy preparing documents), and the search then waits longer for meaning matches before returning them all.
-    /// Without it, a slow model is skipped after a short wait so the caller always gets one prompt answer.
-    /// </param>
-    public async Task<MeaningResult> SearchAsync(CatalogScope scope, SearchQuestion question, SearchView view,
-        int? limit, string? model, CancellationToken ct, Action<MeaningResult>? words = null)
+    public SearchResult Search(CatalogScope scope, SearchQuestion question, SearchView view, int? limit,
+        CancellationToken ct)
     {
         scope = scope.Normalize();
         using var db = Open(writer: false);
         if (db == null)
-            return new MeaningResult(new SearchResult([], 0), 0);
+            return new SearchResult([], 0);
 
         if (question.Terms.SelectMany(group => group).Any(SearchText.IsInitials))
             db.CreateFunction<string, string, bool>("initials_match",
@@ -703,7 +680,7 @@ public sealed partial class ContentCatalog(string path)
                 isDeterministic: true);
         using var transaction = db.BeginTransaction(deferred: true);
         if (Get(db, "scope", transaction) != scope.Key)
-            return new MeaningResult(new SearchResult([], 0), 0);
+            return new SearchResult([], 0);
         bool hasKind = HasEntryKind(db, transaction);
         var metadata = new List<NoteDocument>();
         if (question.Terms.Length > 0)
@@ -723,10 +700,6 @@ public sealed partial class ContentCatalog(string path)
             }
         }
 
-        // With a model, the query is embedded while the keyword search runs.
-        DateTime started = DateTime.UtcNow;
-        var queryVector = StartQueryVector(db, transaction, model, question);
-
         var matches = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         bool BodyContains(string file, string term)
         {
@@ -741,26 +714,8 @@ public sealed partial class ContentCatalog(string path)
         var result = FileSearch.FindCatalog(ReadFiles(), question, view, limit, ct,
             NoteIndex.FromCatalog(metadata, scope.Roots, ct), BodyContains, path => ReadFiles(path).FirstOrDefault(),
             scope.Roots);
-        int compared = 0;
-        var budget = QueryBudget;
-        if (queryVector != null && words != null)
-        {
-            // A warm model answers within this grace, giving one list instead of two in quick succession.
-            await Task.WhenAny(queryVector, Task.Delay(WordsGrace, ct)).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-            if (!queryVector.IsCompleted)
-                words(new MeaningResult(result, 0));
-            budget = StreamedBudget;
-        }
-        if (await AwaitQueryVector(queryVector, started, budget, ct).ConfigureAwait(false) is float[] vector)
-        {
-            var scored = ScoreVectors(db, transaction, scope, vector, ct);
-            compared = scored.Count;
-            result = FileSearch.AddMeaning(result, MeaningHits(scored, result, question,
-                path => ReadFiles(path).FirstOrDefault()), question, view);
-        }
         transaction.Commit();
-        return new MeaningResult(result, compared);
+        return result;
 
         IEnumerable<IndexedFile> ReadFiles(string? exact = null)
         {
@@ -1028,7 +983,7 @@ public sealed partial class ContentCatalog(string path)
                         INSERT INTO chunks_fts(chunks_fts, rowid, searchable, folded) VALUES('delete', old.id, old.searchable, old.folded);
                     END;
                     """);
-                Execute(db, VectorSchema);
+                RemoveMeaningData(db);
                 if (!HasEntryKind(db))
                 {
                     using var migration = db.BeginTransaction();
@@ -1049,6 +1004,35 @@ public sealed partial class ContentCatalog(string path)
         {
             db.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Clears what earlier versions kept for AI meaning search, which was removed: its vector table, settings and files.
+    /// </summary>
+    private void RemoveMeaningData(SqliteConnection db)
+    {
+        if (Scalar(db, """
+            SELECT 1 FROM sqlite_master WHERE name IN ('vectors', 'chunks_vectors_remove')
+            UNION ALL SELECT 1 FROM meta WHERE key IN ('vector_model', 'vector_problem')
+            """) != null)
+        {
+            Execute(db, """
+                DROP TRIGGER IF EXISTS chunks_vectors_remove;
+                DROP TABLE IF EXISTS vectors;
+                DELETE FROM meta WHERE key IN ('vector_model', 'vector_problem');
+                """);
+        }
+        string? folder = Path.GetDirectoryName(_path);
+        if (folder == null || !Directory.Exists(folder))
+            return;
+        string name = Path.GetFileName(_path);
+        foreach (string leftover in Directory.EnumerateFiles(folder, name + ".*").Where(file =>
+            Path.GetFileName(file) is var other && (other == name + ".meaning" || other == name + ".vectors.lock" ||
+            other.StartsWith(name + ".meaning.", StringComparison.Ordinal) && other.EndsWith(".tmp", StringComparison.Ordinal))))
+        {
+            try { File.Delete(leftover); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
     }
 

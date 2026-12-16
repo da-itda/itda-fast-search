@@ -38,7 +38,6 @@ python3 tests/catalog-smoke.py "$engine"
 python3 tests/catalog-spotlight.py "$engine"
 python3 tests/catalog-adoption.py "$engine"
 python3 tests/catalog-related.py "$engine"
-python3 tests/catalog-semantic.py "$engine"
 ./tests/catalog-monitor-mac.sh
 ./tests/spotlight-mac.sh
 ```

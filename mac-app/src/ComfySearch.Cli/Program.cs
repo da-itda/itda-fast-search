@@ -6,17 +6,12 @@ using System.Text.Json.Serialization;
 using ComfySearch.Core;
 
 const string usage = """
-    comfy-search search --root <folder> [--root <folder> ...] [--cache <folder>] [--model <name>] [--open-first] -- <query>
+    comfy-search search --root <folder> [--root <folder> ...] [--cache <folder>] [--open-first] -- <query>
     comfy-search serve  --root <folder> [--root <folder> ...] [--cache <folder>]
-    comfy-search catalog-index <database> <scope.json> [--report] [--model <name>]
-    comfy-search catalog-embed <database> <scope.json> <model>
-    comfy-search meaning-warm <model>
-    comfy-search model-status | model-download | model-remove
-      The built-in model (name: builtin:embeddinggemma-300m), under the Gemma Terms of Use.
-      Its folder is COMFY_SEARCH_MODEL_DIR when set. model-download prints bytes done to standard error.
+    comfy-search catalog-index <database> <scope.json> [--report]
     comfy-search catalog-adopt <database> <legacy-database>
     comfy-search catalog-status <database> <scope.json> [--details]
-    comfy-search catalog-search <database> <scope.json> <query> [model [--stream]]
+    comfy-search catalog-search <database> <scope.json> <query>
     comfy-search catalog-estimate <database> <scope.json>
     comfy-search catalog-open <database> <file>
     comfy-search catalog-related <database> <scope.json> <file>
@@ -47,28 +42,6 @@ var ct = cancellation.Token;
 
 try
 {
-    switch (args)
-    {
-        case ["model-status"]:
-            Console.WriteLine(JsonSerializer.Serialize(new
-            {
-                Name = BuiltInModel.Name, Supported = BuiltInModel.IsSupported, Installed = BuiltInModel.IsInstalled, BuiltInModel.Folder, BuiltInModel.DownloadSize,
-                Terms = BuiltInModel.TermsPage, ProhibitedUse = BuiltInModel.ProhibitedUsePage
-            }, json));
-            return 0;
-        case ["model-download"]:
-            await BuiltInModel.DownloadAsync(new Progress<long>(done => Console.Error.WriteLine(done)), ct);
-            Console.WriteLine(JsonSerializer.Serialize(BuiltInModel.IsInstalled, json));
-            return 0;
-        case ["model-remove"]:
-            Console.WriteLine(JsonSerializer.Serialize(BuiltInModel.Remove(), json));
-            return 0;
-    }
-    if (args is ["meaning-warm", var warmModel])
-    {
-        await MeaningSearch.WarmAsync(warmModel, ct);
-        return 0;
-    }
     if (args.Length >= 3 && args[0].StartsWith("catalog-", StringComparison.Ordinal))
     {
         var catalog = new ContentCatalog(AbsolutePath(args[1]));
@@ -85,29 +58,20 @@ try
             case "catalog-adopt" when args.Length == 3:
                 Console.WriteLine(JsonSerializer.Serialize(catalog.AdoptLegacyCatalog(configuration), json));
                 return 0;
+            // "--model <name>" and a fifth catalog-search argument came from AI meaning search, now removed.
+            // Older apps may still send them, so they are accepted and ignored.
             case "catalog-index" when args.Length == 3 || args is [_, _, _, "--report"] or [_, _, _, "--model", _] or
                 [_, _, _, "--report", "--model", _]:
                 bool scanned = catalog.Run(configuration, ct);
                 if (args.Contains("--report")) Console.WriteLine(JsonSerializer.Serialize(scanned, json));
-                // Meaning vectors follow the content, after the index lock is released.
-                if (scanned && args[^2] == "--model")
-                    await catalog.EmbedAsync(ContentCatalog.ReadScope(configuration), args[^1], ct);
-                return 0;
-            case "catalog-embed" when args.Length == 4:
-                bool embedded = await catalog.EmbedAsync(ContentCatalog.ReadScope(configuration), args[3], ct);
-                Console.WriteLine(JsonSerializer.Serialize(embedded, json));
                 return 0;
             case "catalog-status" when args.Length == 3 || args is [_, _, _, "--details"]:
                 var status = catalog.Status(ContentCatalog.ReadScope(configuration), args.Length == 4);
                 Console.WriteLine(JsonSerializer.Serialize(CatalogLanguage.Translate(status), json));
                 return 0;
             case "catalog-search" when args.Length is 4 or 5 || args is [_, _, _, _, _, "--stream"]:
-                // With --stream, word matches may come first on their own line; the last line is always the full answer.
-                string? selectedModel = args.Length >= 5 ? args[4] : null;
-                void Write(MeaningResult found) => Console.WriteLine(JsonSerializer.Serialize(CatalogLanguage.Translate(
-                    SearchSession.ToResponse(1, found.Result, selectedModel == null ? null : found.DocumentsCompared)), json));
-                Write(await catalog.SearchAsync(ContentCatalog.ReadScope(configuration), args[3], selectedModel, ct,
-                    args.Length == 6 ? Write : null));
+                var found = catalog.Search(ContentCatalog.ReadScope(configuration), args[3], ct);
+                Console.WriteLine(JsonSerializer.Serialize(CatalogLanguage.Translate(SearchSession.ToResponse(1, found)), json));
                 return 0;
             case "catalog-related" when args.Length == 4:
                 var related = catalog.Related(ContentCatalog.ReadScope(configuration), AbsolutePath(args[3]), ct);
@@ -134,7 +98,6 @@ try
     bool serve = args[0] == "serve";
     var roots = new List<string>();
     string? cache = null;
-    string? model = null;
     string? query = null;
     bool openFirst = false;
     for (int i = 1; i < args.Length; i++)
@@ -146,9 +109,6 @@ try
                 break;
             case "--cache" when cache == null && i + 1 < args.Length:
                 cache = AbsolutePath(args[++i]);
-                break;
-            case "--model" when !serve && model == null && i + 1 < args.Length:
-                model = args[++i];
                 break;
             case "--open-first" when !serve && !openFirst:
                 openFirst = true;
@@ -216,7 +176,7 @@ try
         return 0;
     }
 
-    SearchResponse result = await session.SearchAsync(new SearchRequest(1, query, model), ct);
+    SearchResponse result = await session.SearchAsync(new SearchRequest(1, query), ct);
     if (!openFirst)
     {
         Console.WriteLine(JsonSerializer.Serialize(result, json));
@@ -262,7 +222,7 @@ static string AbsolutePath(string path) => Path.IsPathFullyQualified(path)
 
 static bool IsUserError(Exception error) => error is
     IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or JsonException or
-    HttpRequestException or Microsoft.Data.Sqlite.SqliteException or BuiltInModelException;
+    Microsoft.Data.Sqlite.SqliteException;
 
 async Task RespondAsync(SearchSession session, string line, CancellationToken ct)
 {

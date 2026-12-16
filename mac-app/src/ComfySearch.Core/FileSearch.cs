@@ -111,7 +111,7 @@ public sealed class FileSnapshot
 [Flags]
 public enum MatchSource
 {
-    None = 0, Name = 1, Folder = 2, Alias = 4, Body = 8, Near = 16, Link = 32, Synonym = 64, Semantic = 128, Title = 256
+    None = 0, Name = 1, Folder = 2, Alias = 4, Body = 8, Near = 16, Link = 32, Synonym = 64, Title = 256
 }
 
 public readonly record struct SearchHit(IndexedFile File, int Score, MatchSource Source, string? Via = null)
@@ -241,23 +241,6 @@ public static class FileSearch
             else if (order.Compare(hit, queue.Peek()) < 0)
                 queue.DequeueEnqueue(hit, hit);
         }
-    }
-
-    /// <summary>
-    /// Adds files found only by meaning after the keyword results. In the default order they come last in
-    /// their kind, so a word match is never pushed down by a similar-meaning file.
-    /// </summary>
-    internal static SearchResult AddMeaning(SearchResult keywords, IReadOnlyList<SearchHit> meaning,
-        SearchQuestion question, SearchView view)
-    {
-        if (meaning.Count == 0)
-            return keywords;
-        var hits = new SearchHit[keywords.Hits.Length + meaning.Count];
-        keywords.Hits.CopyTo(hits, 0);
-        for (int i = 0; i < meaning.Count; i++)
-            hits[keywords.Hits.Length + i] = meaning[i];
-        Array.Sort(hits, new SearchOrder(view, question.UseCreated, catalog: true));
-        return new SearchResult(hits, keywords.Total + meaning.Count);
     }
 
     public static SearchResult Reorder(SearchResult result, SearchQuestion question, SearchView view)
@@ -412,10 +395,6 @@ public static class FileSearch
         {
             if (_prioritizeKeywords && catalog)
             {
-                // Files found only by meaning are listed together after every word match, as their own group.
-                bool xMeaning = x.Source == MatchSource.Semantic, yMeaning = y.Source == MatchSource.Semantic;
-                if (xMeaning != yMeaning)
-                    return xMeaning ? 1 : -1;
                 if (GroupsByKind)
                 {
                     int kind = x.File.Kind.CompareTo(y.File.Kind);
@@ -453,7 +432,7 @@ public static class FileSearch
             if ((source & (MatchSource.Title | MatchSource.Alias)) != 0) return 1;
             if ((source & MatchSource.Folder) != 0) return 2;
             if ((source & MatchSource.Body) != 0) return 3;
-            return source == MatchSource.Semantic ? 5 : 4;
+            return 4;
         }
 
         private static int CompareGroup(FileField field, IndexedFile x, IndexedFile y) => field switch

@@ -144,6 +144,31 @@ def main():
         assert run("catalog-status")["indexed"] == 2
         assert run("catalog-search", "제외폴더본문")["total"] == 0
 
+        # AI meaning search was removed. Older apps may still pass a model, and older catalogs hold its data.
+        with closing(sqlite3.connect(db)) as connection, connection:
+            connection.executescript("""
+                CREATE TABLE vectors(id INTEGER PRIMARY KEY, file_id INTEGER NOT NULL, piece INTEGER NOT NULL, data BLOB NOT NULL);
+                CREATE TRIGGER chunks_vectors_remove AFTER DELETE ON chunks BEGIN DELETE FROM vectors WHERE file_id = old.file_id; END;
+                INSERT INTO meta(key, value) VALUES('vector_model', 'old@digest'), ('vector_problem', 'old');
+            """)
+        leftovers = [db.with_name(db.name + suffix) for suffix in (".meaning", ".vectors.lock", ".meaning.0a1b.tmp")]
+        for leftover in leftovers:
+            leftover.write_bytes(b"old")
+        run("catalog-index", "--model", "old-model")
+        with closing(sqlite3.connect(db)) as connection:
+            assert connection.execute("SELECT count(*) FROM sqlite_master WHERE name IN ('vectors', 'chunks_vectors_remove')"
+                                      ).fetchone()[0] == 0
+            assert connection.execute("SELECT count(*) FROM meta WHERE key LIKE 'vector_%'").fetchone()[0] == 0
+        assert not any(leftover.exists() for leftover in leftovers)
+        status = run("catalog-status")
+        assert not any(key.startswith("embed") for key in status), status
+        plain = run("catalog-search", "제외")
+        assert run("catalog-search", "제외", "old-model") == plain
+        streamed = subprocess.check_output(command("catalog-search", "제외", "old-model", "--stream"), text=True).splitlines()
+        assert len(streamed) == 1 and json.loads(streamed[0]) == plain and "documentsCompared" not in plain, streamed
+        for removed in ("catalog-embed", "model-status"):
+            assert subprocess.run([str(engine), removed, str(db), str(config), "x"], capture_output=True).returncode == 2
+
         if "--large" in sys.argv[2:]:
             large = temp / "대량"
             large.mkdir()
@@ -171,7 +196,7 @@ def main():
             assert run("catalog-status")["indexed"] == 20030
             hit("synthetic body 20029", "20029.txt")
 
-        print("PASS: scopes, Korean/long queries, full TXT/Word/PDF, aliases/links, issue details, changes"
+        print("PASS: scopes, Korean/long queries, full TXT/Word/PDF, aliases/links, issue details, changes, removed AI data and arguments"
               + (", interruption and 20,030 documents" if "--large" in sys.argv[2:] else ""))
 
 

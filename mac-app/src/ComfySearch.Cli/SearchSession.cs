@@ -3,10 +3,9 @@ using System.Text;
 using System.Text.Json;
 using ComfySearch.Core;
 
-internal sealed record SearchRequest(int Id, string? Query, string? Model = null);
+internal sealed record SearchRequest(int Id, string? Query);
 
-internal sealed record SearchResponse(int Id, int Total = 0, SearchResultItem[]? Hits = null,
-    int? DocumentsCompared = null, string? Error = null);
+internal sealed record SearchResponse(int Id, int Total = 0, SearchResultItem[]? Hits = null, string? Error = null);
 
 internal sealed record SearchResultItem(string Path, string Name, string Folder, DateTime ModifiedUtc,
     long Size, string[] Sources, string? Via, string? ContentStatus = null, DateTime? Captured = null,
@@ -20,7 +19,6 @@ internal sealed class SearchSession : IAsyncDisposable
 
     private readonly string[] _roots;
     private readonly string _bodyCache;
-    private readonly MeaningSearch _meaning;
     private readonly CancellationTokenSource _lifetime;
     private readonly SemaphoreSlim _scanSlots = new(2);
     private readonly RootIndex[] _indexes;
@@ -34,7 +32,9 @@ internal sealed class SearchSession : IAsyncDisposable
         _roots = roots;
         string scope = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(roots.Order(StringComparer.Ordinal))));
         _bodyCache = Path.Combine(cache, scope, "body.dat");
-        _meaning = new MeaningSearch(Path.Combine(cache, scope, "meaning.bin"));
+        // Left by AI meaning search, which was removed.
+        try { File.Delete(Path.Combine(cache, scope, "meaning.bin")); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _indexes = roots.Select(root => new RootIndex(root, cache, _scanSlots, _lifetime.Token)).ToArray();
         _snapshots = new FileSnapshot[roots.Length];
@@ -44,35 +44,17 @@ internal sealed class SearchSession : IAsyncDisposable
     {
         var question = SearchQuestion.Parse(request.Query!, DateTimeOffset.Now);
         var files = await SnapshotAsync(ct);
-        string? modelName = request.Model?.Trim();
-        bool semantic = !string.IsNullOrEmpty(modelName);
         bool extended = question.Terms.Length > 0;
         var notes = extended ? GetNotes(files, ct) : NoteIndex.Empty;
-
-        SearchResult result;
-        int? compared = null;
-        if (semantic)
-        {
-            var models = await _meaning.GetLocalModelsAsync(ct);
-            var model = models.FirstOrDefault(model => model.Name.Equals(modelName, StringComparison.OrdinalIgnoreCase)
-                || model.Name.Equals(modelName + ":latest", StringComparison.OrdinalIgnoreCase))
-                ?? throw new ArgumentException($"로컬 Ollama에서 모델을 찾을 수 없습니다. ({modelName})");
-            var meaning = await _meaning.FindAsync(model, files, notes, question, (_, _) => { }, ct);
-            result = meaning.Result;
-            compared = meaning.DocumentsCompared;
-        }
-        else
-            result = FileSearch.Find(files, question, SearchView.Default, ResultLimit, ct, notes, extended);
-
-        return ToResponse(request.Id, result, compared);
+        return ToResponse(request.Id, FileSearch.Find(files, question, SearchView.Default, ResultLimit, ct, notes, extended));
     }
 
-    internal static SearchResponse ToResponse(int id, SearchResult result, int? compared) =>
+    internal static SearchResponse ToResponse(int id, SearchResult result) =>
         new(id, result.Total, result.Hits.Select(hit => new SearchResultItem(
             hit.File.Path, hit.File.Name, hit.File.Folder, hit.File.Entry.ModifiedUtc, hit.File.Entry.Size,
             MatchSources.Where(source => hit.Source.HasFlag(source)).Select(source => source.ToString()).ToArray(),
             hit.Via, hit.File.ContentStatus, hit.File.Captured, hit.File.Entry.CreatedUtc,
-            hit.File.Kind.ToString().ToLowerInvariant())).ToArray(), compared);
+            hit.File.Kind.ToString().ToLowerInvariant())).ToArray());
 
     private async Task<FileSnapshot> SnapshotAsync(CancellationToken ct)
     {
